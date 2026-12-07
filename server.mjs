@@ -129,11 +129,38 @@ function mergeFeedLogPayloads(existing, incoming, dateStr) {
       // Flat FeedLog entry shape: newest timestamp wins, preserving earlier fields as fallback.
       const prevTs = String(prev.timestamp || '');
       const nextTs = String(e.timestamp || '');
-      const mergedFlat = nextTs >= prevTs ? { ...prev, ...e } : { ...e, ...prev };
+      // Choose the copy to keep by OBSERVATION time, not by `timestamp`: the
+      // timestamp is the event's official clock and is shared by every copy of the
+      // same event, so it cannot tell a newer poll from an older one.
+      const prevSeen = Date.parse(prev.observedAt || '');
+      const nextSeen = Date.parse(e.observedAt || '');
+      let incomingWins;
+      if (Number.isFinite(prevSeen)) incomingWins = !Number.isFinite(nextSeen) || nextSeen >= prevSeen;
+      else if (Number.isFinite(nextSeen)) incomingWins = true;
+      else incomingWins = nextTs >= prevTs;   // legacy rows with no observedAt
+      const mergedFlat = incomingWins ? { ...prev, ...e } : { ...e, ...prev };
+      // The id IS the merge identity. A retired nested { gamePk, review } entry
+      // carries no id, so letting its fields win used to blank this row's id —
+      // the client then dropped the row on its next read (silent data loss).
+      mergedFlat.id = k;
       entryMap.set(k, mergedFlat);
+    } else if (!prev.review) {
+      // A retired nested { gamePk, review } entry arriving over an existing FLAT
+      // row for the same key. The flat row is the modern, complete shape, so the
+      // legacy entry must annotate it — never replace it, and never let its absent
+      // `id` overwrite the row's identity (that used to blank `id`, and the client
+      // silently dropped the row on its next read).
+      entryMap.set(k, {
+        ...prev,
+        id: k,
+        firstSeen: Math.min(prev.firstSeen || e.firstSeen || now, e.firstSeen || now),
+        lastSeen: Math.max(prev.lastSeen || 0, e.lastSeen || 0, now),
+        matchupLabel: prev.matchupLabel || e.matchupLabel || null,
+      });
     } else {
-      // Legacy nested { gamePk, review } shape: prefer most complete / latest seen
+      // Legacy nested { gamePk, review } over legacy: prefer most complete / latest seen
       const mergedEntry = {
+        id: k,
         gamePk: e.gamePk || prev.gamePk,
         review: { ...(prev.review || {}), ...(e.review || {}) },
         firstSeen: Math.min(prev.firstSeen || e.firstSeen || now, e.firstSeen || prev.firstSeen || now),

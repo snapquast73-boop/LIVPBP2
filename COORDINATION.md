@@ -4,6 +4,7 @@
 | Task | Status | Session ID | Branch | File Scope | Notes |
 | --- | --- | --- | --- | --- | --- |
 | Replay Feed fixes: stable event-time ordering, tracker bloat removal, observed Before-review, faster latency, ~3 s raindrop sound, separate persistent Official Scoring section | done (duplicate — this session merged no code; disclosure + Flagged §17 note only) | 040fda90 | arena/040fda90-livpbp2 | `COORDINATION.md` (this note), `flagged.html` (§17 append-only), `README.md` (feed-log/scoring-log tree lines + LIVE_SCAN annotation only) | Claimed 2026-12-07 onto `6e5b0a8`. **Duplicate disclosure:** session 01b2ae54 independently claimed, completed and merged an equivalent implementation (PR #47 `4b6da3d` sort/timestamps, PR #48 `3d52296` full Alert Updates, PR #49 `b4cae9d` latency delta merged 2026-12-07 23:41Z — 5 s live poll, 3.5 s chime cooldown, cadence checks; PR #50 record; open deltas #51 board note, #52 repaint stability + server merge defects). `git fetch origin main` this turn shows main at `b4cae9d` carrying all of that work, including its own `scoring-log.js`, scoring section, sound and tests. This branch merged main twice with `-X theirs` (main side kept everywhere the two implementations overlapped); the redundant hunks were then restored to main verbatim. What remains is this board row, Flagged §17 and two README annotations. This session's earlier duplicate commits (`6264dff`, `2169bb8`, `9d5dfdb`, `d23f4ba`) stay in this branch history for audit only and are not presented as merged work. Pages deployment for `b4cae9d` is reported `built` by `gh api repos/snapquast73-boop/LIVPBP2/pages/builds/latest`; Verify static site + pages-build-deployment both succeeded for `b4cae9d`, `c7b05e0` and `3d52296`. `statsapi.mlb.com` was unreachable from this sandbox on 2026-12-07 (egress restricted); no live-fetch claim is made by this session. |
+| Feed repaint stability (stop the list rebuilding on every poll) + two server merge defects found by reproduction (retired-shape entry blanking a flat row's id → silent row loss; later observation losing to an older one); duplicate-work resolution: reset onto `main` and carry only the delta, prior implementation preserved at tag `backup/session-1088becd-430fe16` | needs review | 1088becd | arena/1088becd-livpbp2 | `assets/js/feed-log.js` (`orderChanged` only), `assets/js/reviews-feed.js` (repaint guards + cache reset only), `server.mjs` (feed-log merge branches only), `tools/reviews-feed-test.mjs`, `tools/server-test.mjs`, `tools/page-render-test.mjs`, `flagged.html` (append-only §18), `COORDINATION.md` | Claimed 2026-12-07. **Duplicate work:** this session built the full Alert Updates set (event-time order, tracker bloat removal, separate scoring-log module + `scoring.html`, adaptive cadence, ~3 s raindrop with Test-sound button, server `/api/scoring-log` + merge-only guard, README/docs updates, 7 new test suites). While in flight, PR #47 (3c8bf461), PR #48 (01b2ae54) and PR #49 (40579445) merged the same report into `main`. Per the board's duplicate rule the branch was reset onto `main` (`b4cae9d`) and NOTHING on main was reverted or overwritten; the duplicate was kept only as tag `backup/session-1088becd-430fe16`. Remaining delta above. No StatsAPI network access this session (sandbox allowed github.com + npm only) — nothing claimed as re-verified; unverified items published in `flagged.html` §18b/§15c. |
 | Alert Updates: replay-feed cadence during a live review (5 s live / 3 s under review), chime cooldown 3.5 s, regression checks, Flagged §16 + verification-report §11 | done | 40579445 | arena/40579445-livpbp2 | `assets/js/reviews-feed.js` (cadence + cooldown constants and the under-review boost only), `tools/reviews-feed-test.mjs` (two cadence/cooldown checks), `tools/scoring-log-test.mjs` (cadence assertion made an ordering, not a literal), `docs/api-compliance.md` (budget row), `docs/verification-report.md` (append-only §11), `README.md` (cadence wording), `flagged.html` (append-only §16), `COORDINATION.md` (this row + record) | Claimed 2026-12-07 UTC onto `6e5b0a8`. **Superseded on the main body of the report** by sessions 3c8bf461 (PR #47) and 01b2ae54 (PR #48), which merged first; their implementation is what is live and this session kept it unchanged. Only the measurable remaining gap was closed (see the record below). Does NOT touch `server.mjs`, `assets/js/api.js`, `assets/js/props.js`, `index.html`, `game.html`, `.github/workflows/**`. |
 | MLB Live PBP Alert Updates: remove tracker bloat, hide unobserved Before-review scores, event-time timestamps + stable newest-first sort, faster latency (feed scan + status sweep), 3s raindrop alert sound for all feed events with toggle test, full live-state capture (score/pitch/outs/batter/pitcher to the second), separate persistent Official Scoring pending/changes log section, line-by-line verification with source links, Flagged page + PR/merge/Pages confirm | done | 01b2ae54 | arena/01b2ae54-livpbp2 | `assets/js/reviews.js`, `assets/js/feed-log.js`, `assets/js/scoring-log.js` (new), `assets/js/reviews-feed.js`, `assets/js/game.js`, `assets/js/scoreboard.js`, `assets/js/ui.js`, `assets/css/style.css`, `reviews.html`, `tools/scoring-log-test.mjs` (new), `package.json`, `docs/scoring-changes.md`, `docs/api-compliance.md`, `docs/verification-report.md`, `README.md`, `flagged.html` (append-only new section), `COORDINATION.md` (this claim + records) | Claimed 2026-12-07 UTC onto `4b6da3d` (PR #47 already fixed stable sort + pitch-event timestamps; this session builds on it, no duplicate). Takeover note: 0fe4f4b5 `in progress` claim is 15 days stale with no commits on `main` since 2026-11-22, so per board rules this session takes over overlapping docs/README/flagged appends; 0fe4f4b5's props.js/hit-model scope is NOT touched. Does NOT touch `server.mjs`, `assets/js/api.js`, `assets/js/props.js`, `.github/workflows/**`, `index.html`, `game.html`. Completed 2026-12-07 UTC; completion record below. |
 | --- | --- | --- | --- | --- | --- |
@@ -684,3 +685,47 @@ Rebase conflicts during this session were confined to `COORDINATION.md` (three t
 merged mid-flight) and were resolved by keeping both sessions' rows and records; no other session's work was
 discarded. The earlier full implementation built on this branch was superseded by the merged PRs #47/#48 and
 dropped deliberately, as recorded in the session record above.
+
+## Session 1088becd — record (2026-12-07)
+
+**Claim and duplicate resolution.** Claimed the Alert Updates task on `6e5b0a8` and built a complete
+implementation (event-time ordering with a shared comparator, tracker bloat removal, a separate
+`ScoringLog` module plus a dedicated `scoring.html` page, adaptive cadence, a ~3 s raindrop alert with a
+Test-sound button, `server.mjs` `/api/scoring-log` endpoints and a merge-only guard, README/docs updates
+and seven new deterministic suites). `git pull --rebase` then conflicted in ten files: **PR #47
+(3c8bf461), PR #48 (01b2ae54) and PR #49 (40579445) had already merged the same report into `main`**,
+including `assets/js/scoring-log.js` and an Official Scoring section on the Replay Feed. Per this board's
+duplicate rule the **merged `main` implementation was kept unchanged** — nothing from any other session was
+reverted, overwritten or re-applied — and the branch was reset onto `b4cae9d` to carry only the delta that
+was still missing. The duplicate is retained for reference at tag `backup/session-1088becd-430fe16`.
+
+**What this session adds on top of `main`:**
+
+1. **Repaint stability.** `renderFeed()` (and the scoring table) set `innerHTML` on every 3–5 s poll, which
+   destroyed scroll position and selection — the reported "jumping" symptom that survives a correct sort.
+   `FeedLog.orderChanged()` now gates the repaint on the id sequence; the cache resets on a date change.
+2. **Server: silent row loss.** A retired nested `{ gamePk, review }` entry merging over a flat row blanked
+   the row's `id`; the client drops id-less rows, so the entry disappeared. Reproduced on `main`, then fixed
+   (legacy entries annotate; the merge key is forced back onto the row).
+3. **Server: stale copy winning.** The surviving copy was chosen by `timestamp` — the *event* clock on
+   `main`, identical across copies — so an older POST could overwrite a resolved ruling. Now `observedAt`
+   decides.
+
+**Verification performed.** No network to official sources this session (sandbox reached `github.com` and
+`registry.npmjs.org` only; `statsapi.mlb.com` failed at TLS), so **no StatsAPI claim is made**. Both fixes
+are defects in this repository's own code and were demonstrated by reproduction against a locally running
+`server.mjs` and by jsdom rendering, then pinned by network-free tests:
+`orderChanged only reports a change when the order itself changed`, `a later poll of the same event never
+moves it`, `replay feed does not repaint when a poll adds nothing new`, `a retired nested entry cannot blank
+the id of a flat row`, `a newer observation wins even when the event clock is older`.
+
+**Checks on this tree:** `npm test` — review-test 16, hit-model-test 23, reviews-feed-test 10,
+scoring-log-test 10, feed-fields-test 9, page-render-test 9 pages/0 failed, empty-state-test 3, link-check
+clean; `node tools/server-test.mjs` 8/8; `check-local-links.py` clean; `node --check` clean everywhere.
+
+**Irregularities published (non-blocking, `flagged.html` §18b):** everything in §15c remains unverified
+(play-clock coverage, pitch-event clocks, rate-limit behaviour, game 823088); the repaint guard means an
+updated outcome on an existing row becomes visible only at the next order change — a deliberate trade-off,
+flagged for a decision.
+
+e37d549 (Feed repaint stability + two server merge defects (delta on top of main))
