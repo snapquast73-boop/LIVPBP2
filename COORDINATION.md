@@ -3,6 +3,8 @@
 ## Active Sessions
 | Task | Status | Session ID | Branch | File Scope | Notes |
 | --- | --- | --- | --- | --- | --- |
+| MLB Live PBP Alert Updates: remove tracker bloat, hide unobserved Before-review scores, event-time timestamps + stable newest-first sort, faster latency (feed scan + status sweep), 3s raindrop alert sound for all feed events with toggle test, full live-state capture (score/pitch/outs/batter/pitcher to the second), separate persistent Official Scoring pending/changes log section, line-by-line verification with source links, Flagged page + PR/merge/Pages confirm | done | 01b2ae54 | arena/01b2ae54-livpbp2 | `assets/js/reviews.js`, `assets/js/feed-log.js`, `assets/js/scoring-log.js` (new), `assets/js/reviews-feed.js`, `assets/js/game.js`, `assets/js/scoreboard.js`, `assets/js/ui.js`, `assets/css/style.css`, `reviews.html`, `tools/scoring-log-test.mjs` (new), `package.json`, `docs/scoring-changes.md`, `docs/api-compliance.md`, `docs/verification-report.md`, `README.md`, `flagged.html` (append-only new section), `COORDINATION.md` (this claim + records) | Claimed 2026-12-07 UTC onto `4b6da3d` (PR #47 already fixed stable sort + pitch-event timestamps; this session builds on it, no duplicate). Takeover note: 0fe4f4b5 `in progress` claim is 15 days stale with no commits on `main` since 2026-11-22, so per board rules this session takes over overlapping docs/README/flagged appends; 0fe4f4b5's props.js/hit-model scope is NOT touched. Does NOT touch `server.mjs`, `assets/js/api.js`, `assets/js/props.js`, `.github/workflows/**`, `index.html`, `game.html`. Completed 2026-12-07 UTC; completion record below. |
+| --- | --- | --- | --- | --- | --- |
 | Post-PR #37/#38/#41/#42/#44 line-by-line verification of the live deploy vs official StatsAPI; independent verification evidence for the vsPlayer two-type shape, pitch-review binding, count faithfulness and challenger corroboration (two concurrent duplicate fixes — 3615863d `careerVsPitcher`, d7b326b4 server envelope — kept their merged versions, this session's duplicates dropped in rebase, nothing theirs discarded); one order-independence regression check kept; publish remaining unverified claims on the Flagged page; final integration (PR + merge + Pages confirm) | done | 26686e12 | arena/26686e12-livpbp2 | `tools/hit-model-test.mjs` (one order-independence regression check on `careerVsPitcher` ONLY), `tools/server-test.mjs` (one retired-envelope-shape check ONLY), `docs/verification-report.md` (test-count references ONLY), `README.md` (test-count reference ONLY), `flagged.html` (append-only new section 14), `COORDINATION.md` (this claim + records) | Claimed 2026-11-22 ~02:0x UTC onto `564da5c`, rebased through `8a9427f`. Scope history: (1) `server.mjs` + `tools/reviews-feed-test.mjs` were claimed after this session independently reproduced the feed-log envelope defect (second POST answered entriesCount 0, irregularity POSTs HTTP 500) — superseded and dropped at rebase because d7b326b4 had already merged the same fix (PR #42) plus `tools/server-test.mjs`; (2) `assets/js/props.js` vsPlayer fix dropped likewise — 3615863d merged `careerVsPitcher` (PR #41); (3) README endpoint status cells not needed — 3615863d updated the same rows with equivalent fetches. What remains this session's: the independent official-source verification set (links in the record below), the order-independence check, retired-envelope test coverage, test-count sync, and `flagged.html` §14 (unique items only — duplicated findings folded into §12/§13). |
 | Fix `server.mjs` feed-log envelope contract bug (client flat `entries[]` + keyed `irregularities` object vs server nested `e.review` + array crash on 2nd POST) & URL/path traversal hardening; verify remaining `◐` official StatsAPI endpoints live and publish verification section on Flagged for Review | done | d7b326b4 | arena/d7b326b4-livpbp2 | `server.mjs`, `tools/server-test.mjs` (new), `flagged.html` (append-only new section §13), `COORDINATION.md` (append-only) | Completed 2026-11-22 UTC via [PR #42](https://github.com/snapquast73-boop/LIVPBP2/pull/42) (`2176b72`). Fixed `server.mjs` `mergeFeedLogPayloads` to merge flat `FeedLog` client entries + keyed `irregularities` objects + nested `snapshots[gamePk].plays`, guarded `decodeURIComponent` against malformed `%` URLs, enforced `REPO_DIR + path.sep` containment, added `tools/server-test.mjs` (5/5 checks), and published live-fetched official StatsAPI verification + flagged notes in `flagged.html` §13. Pages deployed cleanly (`built` for `2176b72`). || Stop publishing unverified challenger-team attribution; verify behavior, update regression coverage, and document the limitation | done | a39d7ac1 | arena/a39d7ac1-livpbp2 (platform-fixed) | `assets/js/reviews.js` (`challengerInfo` only), `assets/js/reviews-feed.js` (`FEED_FIELDS` only), `tools/review-test.mjs`, `tools/feed-fields-test.mjs`, `tools/page-render-test.mjs` (game-page challenger counter assertion only), `README.md` (challenger-description and API table row only; reconciled on top of PR #35's endpoint-table edits), `docs/verification-report.md` (challengeTeamId row only), `flagged.html` (challengeTeamId row, §7 attribution note, PR #34 §9 attribution row, and new §10 follow-up only), `COORDINATION.md` (this claim and completion record) | Completed 2026-11-22 UTC. [Official 822974 payload](https://statsapi.mlb.com/api/v1.1/game/822974/feed/live?fields=liveData,plays,allPlays,atBatIndex,playEvents,details,reviewDetails,pitchNumber,isPitch,reviewType,challengeTeamId,isOverturned,inProgress) proves the field exists, but not its semantics. [Official 824027 feed](https://statsapi.mlb.com/api/v1.1/game/824027/feed/live?fields=gameData,teams,away,home,teamName,clubName,shortName,name,abbreviation,liveData,plays,allPlays,about,atBatIndex,result,description,reviewDetails,reviewType,challengeTeamId,isOverturned,inProgress) explicitly says “Angels challenged”; [the projection without `challengeTeamId`](https://statsapi.mlb.com/api/v1.1/game/824027/feed/live?fields=liveData,plays,allPlays,about,atBatIndex,reviewDetails,isOverturned,inProgress,reviewType,player,id) still returns MF and `isOverturned:false`. The client now ignores the undocumented ID, attributes only from explicit team-naming play text, and leaves team/counter attribution blank otherwise. Verification: `npm test` passed 51 checks; JS syntax, `python3 tools/check-local-links.py`, `git diff --check` passed; PR #37 merged and Pages/CI succeeded (details below). Rebase conflicts after PR #35 and PR #34 were resolved by retaining both completed sessions' verification content; no work was discarded. Irregularities retained for review: `challengeTeamId` meaning and exact parity with the unavailable original code remain unverified. |
 | Final verification pass (1731ad28): re-verify live Pages site line-by-line vs official StatsAPI, run full deterministic test suite (incl. jsdom render test), wire tests into CI, triage stale PR #19, set repo homepage, PR + merge + deploy confirm | done | 1731ad28 | arena/1731ad28-livpbp2 | `COORDINATION.md` (append-only), `flagged.html` (append-only new section), `.github/workflows/verify-site.yml`, `package.json` (new), `tools/page-render-test.mjs` (polling regression test), `assets/js/game.js` (auto-refresh fix), `assets/js/api.js` (sweep `flags,inReview` leaves), `README.md` (endpoint-table row sync only) | Claimed 2026-11-22 after `git pull --rebase` onto `4a00031` (PR #33). All prior rows are `done`/`needs review` (5d3e49e1's row is `needs review` = published on Flagged page, non-blocking). Scope amended 2026-11-22: line-by-line review found the game page never re-fetched after first load (countdown painted but `loadGame` never re-invoked) and the scoreboard sweep's `flags.inReview` read was dead (projection stripped `flags`); both fixes + README row sync are in this scope. Does NOT touch `*.html`, `server.mjs`, `docs/**`, other `assets/js/*`. |
@@ -564,3 +566,62 @@ merged with `--merge` as `fee449fd`. GitHub Pages build `fee449fd` reported `sta
 All checks green on the merged tree: review-test 16/16 · hit-model-test 23/23 · reviews-feed-test 6/6 ·
 feed-fields-test 9/9 · empty-state-test 3/3 · server-test 6/6 · page-render-test 8/0 ·
 link-check.mjs clean · check-local-links.py clean.
+
+## Completion record — 01b2ae54 (2026-12-07)
+
+**Task:** MLB Live PBP Alert Updates — tracker bloat removal, unobserved Before-review scores,
+event-time timestamps + stable newest-first sort, faster latency, ~3 s raindrop alert sound for all
+feed events with toggle test, full live-state capture to the second, separate persistent Official
+Scoring pending/changes log, line-by-line verification with source links, Flagged page, PR/merge/Pages.
+
+**Built on PR #47** (`9868483`, merged as `4b6da3d`): stable `compareEntriesNewestFirst` sort,
+pitch-event timestamps and scoring-change event timestamps were already fixed there and are kept —
+this session adds the remaining pieces without duplicating them.
+
+**What changed (files in claim scope only):**
+- `assets/js/reviews.js`: `eventTimeForPlay`/`pitchCountForPlay` helpers; review + pending rows now
+  carry `eventTimestamp`, `outs`/`balls`/`strikes`, `pitchCount`, batter/pitcher ids and
+  `scoreBeforeObserved` (default false); `snapshotPlays` stores balls/strikes/pitchCount/batter/pitcher
+  ids + event time; `diffSnapshots` stamps changes, payload-edit irregularities and vanished plays from
+  the play event time, never the poll time.
+- `assets/js/feed-log.js`: sort key is `eventTimestamp || timestamp`; new `mergeRow` keeps the newest
+  outcome but makes `scoreBeforeObserved` sticky (once observed live, always observed), keeps the
+  earliest `firstSeenAt` and earliest event time so a row can never jump; exports
+  `compareEntriesNewestFirst`/`mergeRow`/`entryTime` for reuse.
+- `assets/js/scoring-log.js` (new): separate persistent log (`livpbp_scoring_log_`, 30 dates × 500 rows)
+  for `os_pending` + `scoring_change` only, own normalize/merge/sort, `feedUrl` source links.
+- `assets/js/reviews-feed.js`: live scan 20 s → 10 s (idle 60 s → 30 s) + 5 s status sweep that triggers
+  an immediate scan on a new review status; measured scan ms in the status line; ~3 s raindrop chime
+  (6 drops + 3-note bloom); alert filter chimes for every fresh feed event except Flagged-tab
+  irregularities (ABS + scoring changes now included); `code <reviewType>` bloat removed; tracker hides
+  “Before review” unless `scoreBeforeObserved === true`; cards show event time to the second + MLB feed
+  source link; dual-write to ScoringLog in try/catch; new scoring-section render/export/clear.
+- `assets/js/game.js`: in-memory observed tracking + snapshot diff (pending rulings and scoring changes
+  now listed in Challenges & Reviews), same tracker gating, event-time + source link on cards, shared
+  stable sort.
+- `assets/js/scoreboard.js`: full poll 20 s → 10 s (idle 60 s → 30 s).
+- `assets/js/ui.js`: `formatTimestamp` (to the second) + `feedUrl` helpers.
+- `reviews.html`: scoring-log section (table + Export/Clear), sound-button title updated to ~3 s / all
+  events, `scoring-log.js` script tag, footer note for the separate log.
+- `assets/css/style.css`: scoring-table styles.
+- `tools/scoring-log-test.mjs` (new, 10 checks) + `package.json` test wiring.
+- `docs/scoring-changes.md`, `docs/api-compliance.md`, `docs/verification-report.md` §10,
+  `README.md` (sound/latency/Before/scoring-log), `flagged.html` §15 (append-only).
+
+**Sources (each linked from `docs/verification-report.md` §10 and `flagged.html` §15):**
+official feed `about.{startTime,endTime}`, `count.{balls,strikes,outs}`, `playEvents[].isPitch`,
+`matchup.{batter,pitcher}`, `result.{awayScore,homeScore,description}`, `reviewDetails.{reviewType,
+isOverturned,inProgress}`, `GET /api/v1/eventTypes` (`os_ruling_pending_*`), `GET /api/v1/schedule`
+(status sweep), `GET /api/v1.1/game/{gamePk}/feed/live` per-row source links, and MLB's
+scoring-changes log. No new endpoint; no inferred values — unverifiable items stay blank/flagged.
+
+**Verification performed:** `node --check` clean on all 10 scripts; `review-test` 16/16 ·
+`hit-model-test` 23/23 · `reviews-feed-test` 6/6 · `scoring-log-test` 10/10 · `feed-fields-test` 9/9 ·
+`empty-state-test` 3/3 · `server-test` 6/6 · `page-render-test` 8 pages / 0 failed ·
+`link-check.mjs` clean · `check-local-links.py` clean · `git diff --check` clean; local
+`server.mjs` smoke (index/reviews/game/flagged/scoring-log.js 200, `/api/health` ok).
+
+**Irregularities published (non-blocking, `flagged.html` §15):** “finals re-scanned 30 min” footer text
+vs code (no window implemented — decision requested); alert-sound pleasantness needs a human listening
+check; carried-forward items (upstream 404, `challengeTeamId` semantics, forecast coefficients, CDN
+500s, “call stands” wording, deployment permission). None block the merge.

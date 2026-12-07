@@ -17,8 +17,15 @@
 (function (global) {
   'use strict';
 
-  var LIVE_SCAN_MS = 20000;
-  var IDLE_SCAN_MS = 60000;
+  // Fastest safe cadence: the full all-games scan runs every 10 s while any
+  // game is live (was 20 s), and a lean status sweep every 5 s triggers an
+  // immediate scan the moment a new review appears — so detection latency is
+  // ~5 s without fetching every game's feed every 5 s. Idle (no live games)
+  // is 30 s. The game page polls a single feed every 3 s. All three respect
+  // the API's HTTP 429 quiet period (see api.js).
+  var LIVE_SCAN_MS = 10000;
+  var IDLE_SCAN_MS = 30000;
+  var STATUS_SWEEP_MS = 5000;
   var SOUND_COOLDOWN_MS = 2500;
 
   // NOTE: the `fields` projection is leaf-name based. Naming `reviewDetails` alone
@@ -46,11 +53,16 @@
   var currentDate = UI.todayStr();
   var currentTab = 'all';
   var log = null;
+  var scoringLog = null;
   var scanTimer = null;
+  var sweepTimer = null;
   var ticker = null;
   var countdown = 0;
   var scanning = false;
+  var sweeping = false;
   var latestScan = 0;
+  var latestSweep = 0;
+  var lastScanMs = null;
   var soundOn = localStorage.getItem('livpbp_sound') === '1';
   var notifyOn = localStorage.getItem('livpbp_notify') === '1';
   var lastChimeAt = 0;
@@ -58,6 +70,7 @@
   var audioCtx = null;
   var registryReady = Promise.resolve();
   var lastSlateSize = null;   // games on the last scanned date (null = not scanned yet)
+  var lastSweepReviewKeys = null; // gamePk:statusCode set from the last sweep
 
   function init() {
     var params = new URLSearchParams(window.location.search);
@@ -74,15 +87,25 @@
       // Subscribe to the optional server push only once we know it is there.
       if (FeedLog.isServerAvailable()) attachStream();
     });
+    // Separate scoring log: loaded independently so a scoring-log failure can
+    // never break the alert feed (and vice versa).
+    try {
+      scoringLog = (typeof ScoringLog !== 'undefined' && ScoringLog)
+        ? ScoringLog.loadDate(currentDate) : null;
+    } catch (err) {
+      console.warn('ReplayFeed: scoring log unavailable', err);
+      scoringLog = null;
+    }
     rebuildSeen();
     syncDateUI();
     bindControls();
     renderAll();
     if (FeedLog.isServerAvailable()) attachStream();
     scan();
+    startSweep();
     document.addEventListener('visibilitychange', function () {
       if (document.hidden) stopTimers();
-      else { scan(); }
+      else { scan(); startSweep(); }
     });
   }
 
@@ -97,6 +120,7 @@
 
   function stopTimers() {
     if (scanTimer) { clearTimeout(scanTimer); scanTimer = null; }
+    if (sweepTimer) { clearTimeout(sweepTimer); sweepTimer = null; }
     if (ticker) { clearInterval(ticker); ticker = null; }
   }
 
@@ -155,13 +179,20 @@
       });
     }
     if (refreshBtn) refreshBtn.addEventListener('click', function () { scan(); });
+    var exportBtn = document.getElementById('scoring-export-btn');
+    var clearBtn = document.getElementById('scoring-clear-btn');
+    if (exportBtn) exportBtn.addEventListener('click', exportScoringLog);
+    if (clearBtn) clearBtn.addEventListener('click', clearScoringLog);
   }
 
   /* ---------------------------------------------------------------- sound */
 
   /**
-   * A gentle synthesized raindrop chime: three soft sine drops blooming into a
-   * warm two-note chime with a short echo. Pure WebAudio, no asset, ~1.2 s.
+   * A gentle ~3-second synthesized raindrop alert, designed to be heard all
+   * day: six soft sine drops falling like rain over ~1.4 s, blooming into a
+   * warm three-note chime that decays over ~1.6 s. Pure WebAudio, no asset,
+   * low volume. The toggle button plays it once when turned on, so the alert
+   * system can be tested without waiting for a game event.
    */
   function chime() {
     if (!soundOn) return;
@@ -175,32 +206,35 @@
       if (audioCtx.state === 'suspended') audioCtx.resume();
       var ctx = audioCtx;
       var start = ctx.currentTime;
-      var drops = [0, 0.06, 0.12];
+      // Raindrops: soft, slightly descending sine plinks with a quick decay.
+      var drops = [0, 0.22, 0.44, 0.66, 0.88, 1.1];
       drops.forEach(function (offset, i) {
         var osc = ctx.createOscillator();
         var gain = ctx.createGain();
         osc.type = 'sine';
-        osc.frequency.setValueAtTime(880 + i * 120, start + offset);
-        osc.frequency.exponentialRampToValueAtTime(560 + i * 60, start + offset + 0.18);
+        var base = 920 - i * 40;
+        osc.frequency.setValueAtTime(base, start + offset);
+        osc.frequency.exponentialRampToValueAtTime(base * 0.62, start + offset + 0.22);
         gain.gain.setValueAtTime(0.0001, start + offset);
-        gain.gain.exponentialRampToValueAtTime(0.09, start + offset + 0.02);
-        gain.gain.exponentialRampToValueAtTime(0.0001, start + offset + 0.35);
+        gain.gain.exponentialRampToValueAtTime(0.07, start + offset + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.0001, start + offset + 0.4);
         osc.connect(gain).connect(ctx.destination);
         osc.start(start + offset);
-        osc.stop(start + offset + 0.4);
+        osc.stop(start + offset + 0.45);
       });
-      [659.25, 987.77].forEach(function (freq, i) {
+      // Warm chime bloom: three notes, long gentle decay (total ~3 s).
+      [523.25, 659.25, 783.99].forEach(function (freq, i) {
         var osc = ctx.createOscillator();
         var gain = ctx.createGain();
         osc.type = 'sine';
         osc.frequency.value = freq;
-        var at = start + 0.28 + i * 0.18;
+        var at = start + 1.25 + i * 0.25;
         gain.gain.setValueAtTime(0.0001, at);
-        gain.gain.exponentialRampToValueAtTime(0.12, at + 0.04);
-        gain.gain.exponentialRampToValueAtTime(0.0001, at + 0.75);
+        gain.gain.exponentialRampToValueAtTime(0.09, at + 0.06);
+        gain.gain.exponentialRampToValueAtTime(0.0001, at + 1.2);
         osc.connect(gain).connect(ctx.destination);
         osc.start(at);
-        osc.stop(at + 0.8);
+        osc.stop(at + 1.25);
       });
     } catch (err) {
       console.warn('ReplayFeed: chime unavailable', err);
@@ -245,6 +279,7 @@
     scanning = true;
     var request = (latestScan += 1);
     var dateAtScan = currentDate;
+    var startedAt = Date.now();
     setStatus('Scanning games for reviews & challenges…');
 
     registryReady.then(function () {
@@ -265,6 +300,7 @@
       })
       .then(function (result) {
         if (request !== latestScan || dateAtScan !== currentDate) return;
+        lastScanMs = Date.now() - startedAt;
         process(result);
         scheduleNextScan(result.games);
       })
@@ -275,6 +311,49 @@
         scheduleNextScan([]);
       })
       .then(function () { scanning = false; });
+  }
+
+  /**
+   * Lean status sweep: a few KB for the slate. When a game newly enters a
+   * review status, trigger an immediate full scan instead of waiting for the
+   * next 10 s tick — this is what makes detection feel instant.
+   */
+  function startSweep() {
+    if (sweepTimer) { clearTimeout(sweepTimer); sweepTimer = null; }
+    sweepTimer = setTimeout(sweepStatus, STATUS_SWEEP_MS);
+  }
+
+  function sweepStatus() {
+    if (sweeping || scanning || document.hidden) { startSweep(); return; }
+    sweeping = true;
+    var request = (latestSweep += 1);
+    var dateAtSweep = currentDate;
+    MLBAPI.getScheduleStatus(currentDate).then(function (data) {
+      if (request !== latestSweep || dateAtSweep !== currentDate) return;
+      var dates = data.dates || [];
+      var list = dates.length ? (dates[0].games || []) : [];
+      var next = {};
+      list.forEach(function (g) {
+        var code = g.status && g.status.statusCode;
+        var flagged = g.flags && g.flags.inReview === true;
+        if (flagged || (code && Reviews.isReviewStatus(code))) {
+          next[String(g.gamePk) + ':' + (code || '')] = true;
+        }
+      });
+      var freshReview = false;
+      if (lastSweepReviewKeys) {
+        Object.keys(next).forEach(function (k) {
+          if (!lastSweepReviewKeys[k]) freshReview = true;
+        });
+      }
+      lastSweepReviewKeys = next;
+      if (freshReview) scan();
+    }).catch(function (err) {
+      console.warn('ReplayFeed: status sweep failed', err);
+    }).then(function () {
+      sweeping = false;
+      startSweep();
+    });
   }
 
   function process(result) {
@@ -322,15 +401,30 @@
       });
     });
 
-    // New rows trigger the sound / notification, once per row.
+    // Mark observation: a review first seen while still in progress was
+    // observed live (its Before-review score is real); one first seen already
+    // resolved was not (page opened after the ruling). The flag is sticky via
+    // FeedLog.mergeRow, so a later resolution never erases a live sighting.
+    var nowMs = Date.now();
+    collected.forEach(function (row) {
+      if (!row || !row.id) return;
+      if (row.firstSeenAt === undefined) row.firstSeenAt = nowMs;
+      if (!seenIds[row.id]) {
+        row.scoreBeforeObserved = row.inProgress === true;
+      }
+    });
+
+    // New rows trigger the sound / notification, once per row. Every event
+    // that appears in the alert feed chimes — challenges, reviews, boundary
+    // calls, ABS, official-scorer pending and official scoring changes.
+    // Irregularities (data-quality notes on the Flagged tab) do not chime.
     var fresh = collected.filter(function (row) {
       return row && row.id && !seenIds[row.id];
     });
     fresh.forEach(function (row) { seenIds[row.id] = true; });
 
     var alertable = fresh.filter(function (row) {
-      return row.category !== 'abs' && row.category !== 'scoring_change' &&
-        row.category !== 'irregularity';
+      return row.category !== 'irregularity';
     });
     var riskNow = fresh.filter(function (row) { return row.inProgress && row.runsAtRisk > 0; });
     if (alertable.length || riskNow.length) {
@@ -356,9 +450,26 @@
     merged.savedAt = Date.now();
     log = FeedLog.saveDate(currentDate, merged);
 
+    // Dual-write scoring entries to the separate persistent scoring log.
+    // Isolated in try/catch: a scoring-log failure must never break the feed.
+    try {
+      if (typeof ScoringLog !== 'undefined' && ScoringLog) {
+        var scoringRows = (log.entries || []).filter(function (r) {
+          return ScoringLog.isScoringEntry(r);
+        });
+        scoringLog = ScoringLog.saveDate(currentDate, ScoringLog.mergeLogs(
+          scoringLog || ScoringLog.loadDate(currentDate),
+          { v: 1, date: currentDate, entries: scoringRows }
+        ));
+      }
+    } catch (err) {
+      console.warn('ReplayFeed: scoring log write failed', err);
+    }
+
     renderAll();
     setStatus('Updated ' + new Date().toLocaleTimeString() + ' · Scanned ' +
       result.scannable.length + ' game(s)' +
+      (lastScanMs !== null ? ' in ' + lastScanMs + 'ms' : '') +
       (MLBAPI.quietRemainingMs() > 0 ? ' · API asked us to slow down' : ''));
   }
 
@@ -380,6 +491,7 @@
     renderActiveStrip();
     renderBanner();
     renderFeed();
+    renderScoringSection();
     var pill = document.getElementById('live-dot');
     if (pill) pill.classList.toggle('stale', MLBAPI.quietRemainingMs() > 0);
   }
@@ -512,8 +624,15 @@
     if (e.category === 'irregularity') {
       return '<div class="tracker"><div class="tracker-row">' + UI.esc(e.detail || '') + '</div></div>';
     }
-    var rows = ['<div class="tracker-row"><span class="stat-lbl">Before review</span><span>' +
-      UI.esc(fmtScore(e.scoreBefore)) + '</span></div>'];
+    // "Before review" is shown only when the call-on-field score was observed
+    // live (first seen while the review was still in progress). A page opened
+    // after the ruling never shows an unobserved score — the row is omitted
+    // entirely, not zero-filled or guessed.
+    var rows = [];
+    if (e.scoreBeforeObserved === true) {
+      rows.push('<div class="tracker-row"><span class="stat-lbl">Before review</span><span>' +
+        UI.esc(fmtScore(e.scoreBefore)) + '</span></div>');
+    }
     if (e.possibleAfter) {
       rows.push('<div class="tracker-row"><span class="stat-lbl">Possible after</span><span>' +
         UI.esc(fmtScore(e.possibleAfter)) + ' <span class="muted">(if the reviewed run(s) come off)</span></span></div>');
@@ -529,14 +648,20 @@
   }
 
   function entryHtml(e) {
+    // Human-readable context only — no raw payload dumps (no reviewType codes,
+    // no inProgress/isOverturned booleans, no challengeTeamId). The outcome
+    // pill already carries the human outcome; the description carries the
+    // official wording.
     var bits = [];
     if (e.challengerAbbr) {
       bits.push(e.challengerAbbr + ' ' + (e.category === 'abs' ? 'ABS challenge' : 'challenge'));
     }
-    if (e.reviewType) bits.push('code ' + e.reviewType);
     if (e.pitchNumber) bits.push('pitch ' + e.pitchNumber + (e.pitchCountBefore ? ' (' + e.pitchCountBefore + ' before)' : ''));
     if (e.countAfter) bits.push('count after ' + e.countAfter.balls + '-' + e.countAfter.strikes);
+    if (e.outs !== null && e.outs !== undefined) bits.push(e.outs + ' out' + (e.outs === 1 ? '' : 's'));
     if (e.batter && e.batter.name) bits.push(e.batter.name + ' vs ' + (e.pitcher && e.pitcher.name ? e.pitcher.name : ''));
+    var eventTime = e.eventTimestamp || e.timestamp;
+    var sourceUrl = UI.feedUrl ? UI.feedUrl(e.gamePk) : '';
 
     return '<article class="feed-card' + (e.runsAtRisk > 0 ? ' risk' : '') +
       (e.category === 'irregularity' ? ' flagged' : '') + '">' +
@@ -546,7 +671,7 @@
           : 'Game ' + UI.esc(e.gamePk === undefined || e.gamePk === null ? '?' : e.gamePk)) + '</strong>' +
           '<span class="muted"> · ' + UI.esc(UI.inningLabel(e.inning, e.halfInning)) + ' · ' +
           UI.esc(e.label || '') +
-          (e.timestamp ? ' · ' + UI.esc(UI.formatTime(e.timestamp)) : '') + '</span></div>' +
+          (eventTime ? ' · ' + UI.esc(UI.formatTimestamp(eventTime)) : '') + '</span></div>' +
         '<div>' + (e.runsAtRisk > 0
           ? '<span class="pill pill-risk">⚠️ ' + e.runsAtRisk + ' run(s) at risk</span> ' : '') +
           '<span class="pill ' + (e.inProgress ? 'pill-review' : 'pill-final') + '">' +
@@ -559,27 +684,18 @@
       (e.countersSummary ? '<div class="muted small">' + UI.esc(e.countersSummary) + '</div>' : '') +
       (e.note ? '<div class="muted small">' + UI.esc(e.note) + '</div>' : '') +
       (e.gamePk ? '<div class="muted small"><a href="game.html?gamePk=' +
-        encodeURIComponent(e.gamePk) + '">Open Game →</a></div>' : '') +
+        encodeURIComponent(e.gamePk) + '">Open Game →</a>' +
+        (sourceUrl ? ' · <a href="' + UI.esc(sourceUrl) + '" target="_blank" rel="noopener">MLB feed</a>' : '') +
+        '</div>' : '') +
     '</article>';
   }
 
   function renderFeed() {
     var el = document.getElementById('feed-list');
     if (!el) return;
-    var rows = allEntries().filter(matchesTab).sort(function (a, b) {
-      var ta = Date.parse((a && a.timestamp) || '');
-      var tb = Date.parse((b && b.timestamp) || '');
-      if (Number.isFinite(ta) && Number.isFinite(tb) && tb !== ta) return tb - ta;
-      if (Number.isFinite(tb) && !Number.isFinite(ta)) return 1;
-      if (Number.isFinite(ta) && !Number.isFinite(tb)) return -1;
-      var cmp = String((b && b.timestamp) || '').localeCompare(String((a && a.timestamp) || ''));
-      if (cmp !== 0) return cmp;
-      var gDiff = Number((b && b.gamePk) || 0) - Number((a && a.gamePk) || 0);
-      if (gDiff !== 0) return gDiff;
-      var abDiff = Number((b && b.atBatIndex) || 0) - Number((a && a.atBatIndex) || 0);
-      if (abDiff !== 0) return abDiff;
-      return String((b && b.id) || '').localeCompare(String((a && a.id) || ''));
-    });
+    // Strict event-time order, most recent first, with stable tie-breakers —
+    // a row's position never changes when a later poll updates its outcome.
+    var rows = allEntries().filter(matchesTab).sort(FeedLog.compareEntriesNewestFirst);
     if (!rows.length) {
       // An off-day (or the off-season) is not a filter miss: say so, the way
       // the reference build does, instead of implying that tracking failed.
@@ -592,16 +708,109 @@
     el.innerHTML = rows.map(entryHtml).join('');
   }
 
+  /* ------------------------------------------- scoring log (separate) */
+
+  function scoringRows() {
+    try {
+      if (typeof ScoringLog !== 'undefined' && ScoringLog && scoringLog) {
+        return (scoringLog.entries || []).slice().sort(ScoringLog.compareNewestFirst);
+      }
+    } catch (err) { /* fall through to feed-log rows */ }
+    return (log.entries || []).filter(function (r) {
+      return r && (r.category === 'os_pending' || r.category === 'scoring_change');
+    }).sort(FeedLog.compareEntriesNewestFirst);
+  }
+
+  function scoringRowHtml(e) {
+    var eventTime = e.eventTimestamp || e.timestamp;
+    var matchup = '';
+    if (e.category === 'scoring_change') {
+      matchup = (e.batter || '') + (e.pitcher ? ' vs ' + e.pitcher : '');
+    } else if (e.batter && e.batter.name) {
+      matchup = e.batter.name + ' vs ' + (e.pitcher && e.pitcher.name ? e.pitcher.name : '');
+    }
+    var initial = e.category === 'scoring_change'
+      ? ((e.from && e.from.event) || '')
+      : (e.reason || e.label || '');
+    var final = e.category === 'scoring_change'
+      ? ((e.to && e.to.event) || '')
+      : 'Pending';
+    var sourceUrl = UI.feedUrl ? UI.feedUrl(e.gamePk) : '';
+    return '<tr>' +
+      '<td>' + UI.esc(UI.formatTimestamp(eventTime)) + '</td>' +
+      '<td>' + UI.esc((e.awayAbbr || '') + ' @ ' + (e.homeAbbr || '')) + '</td>' +
+      '<td>' + UI.esc(UI.inningLabel(e.inning, e.halfInning)) + '</td>' +
+      '<td>' + UI.esc(matchup) + '</td>' +
+      '<td>' + UI.esc(e.category === 'os_pending' ? 'Pending' : 'Change') + '</td>' +
+      '<td>' + UI.esc(initial) + '</td>' +
+      '<td>' + UI.esc(final) + '</td>' +
+      '<td>' + UI.esc(fmtScore(e.scoreActual)) + '</td>' +
+      '<td>' + (sourceUrl
+        ? '<a href="' + UI.esc(sourceUrl) + '" target="_blank" rel="noopener">MLB feed</a>'
+        : '') + '</td>' +
+    '</tr>';
+  }
+
+  function renderScoringSection() {
+    var el = document.getElementById('scoring-log-body');
+    var countEl = document.getElementById('scoring-log-count');
+    if (!el) return;
+    var rows = scoringRows();
+    if (countEl) countEl.textContent = String(rows.length);
+    if (!rows.length) {
+      el.innerHTML = '<tr><td colspan="9" class="muted">No official-scorer pending rulings or scoring changes observed for this date yet.</td></tr>';
+      return;
+    }
+    el.innerHTML = rows.map(scoringRowHtml).join('');
+  }
+
+  function exportScoringLog() {
+    try {
+      var rows = scoringRows();
+      var blob = new Blob([JSON.stringify({
+        v: 1, date: currentDate, exportedAt: new Date().toISOString(), entries: rows,
+      }, null, 2)], { type: 'application/json' });
+      var url = URL.createObjectURL(blob);
+      var a = document.createElement('a');
+      a.href = url;
+      a.download = 'scoring-log-' + currentDate + '.json';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+    } catch (err) {
+      console.warn('ReplayFeed: scoring export failed', err);
+    }
+  }
+
+  function clearScoringLog() {
+    try {
+      if (typeof ScoringLog !== 'undefined' && ScoringLog) {
+        scoringLog = ScoringLog.saveDate(currentDate, { v: 1, date: currentDate, entries: [] });
+      }
+      renderScoringSection();
+    } catch (err) {
+      console.warn('ReplayFeed: scoring clear failed', err);
+    }
+  }
+
   /* ------------------------------------------------------------ date nav */
 
   function goToDate(next) {
     currentDate = next;
     lastSlateSize = null;
+    lastSweepReviewKeys = null;
     log = FeedLog.loadDate(currentDate, function (merged) {
       log = merged;
       rebuildSeen();
       renderAll();
     });
+    try {
+      scoringLog = (typeof ScoringLog !== 'undefined' && ScoringLog)
+        ? ScoringLog.loadDate(currentDate) : null;
+    } catch (err) {
+      scoringLog = null;
+    }
     rebuildSeen();
     syncDateUI();
     renderAll();
@@ -622,6 +831,8 @@
     today: today,
     pickDate: pickDate,
     chime: chime,
+    exportScoringLog: exportScoringLog,
+    clearScoringLog: clearScoringLog,
   };
   document.addEventListener('DOMContentLoaded', init);
 })(window);

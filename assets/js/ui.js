@@ -64,6 +64,22 @@
     });
   }
 
+  /** Event timestamp to the second (official about.endTime/startTime). */
+  function formatTimestamp(isoStr) {
+    if (!isoStr) return '';
+    var d = new Date(isoStr);
+    if (Number.isNaN(d.getTime())) return '';
+    return d.toLocaleString(undefined, {
+      month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit',
+    });
+  }
+
+  /** Official feed URL for a game — the per-row source link. */
+  function feedUrl(gamePk) {
+    if (gamePk === undefined || gamePk === null || gamePk === '') return '';
+    return 'https://statsapi.mlb.com/api/v1.1/game/' + encodeURIComponent(gamePk) + '/feed/live';
+  }
+
   /* ------------------------------------------------------------------ images */
 
   // Primary team-logo path documented by the project (team-cap-on-dark); the
@@ -202,6 +218,8 @@
     formatDateLabel: formatDateLabel,
     formatTime: formatTime,
     formatDateTime: formatDateTime,
+    formatTimestamp: formatTimestamp,
+    feedUrl: feedUrl,
     teamLogoUrl: teamLogoUrl,
     teamLogoFallbackUrl: teamLogoFallbackUrl,
     teamLogoImg: teamLogoImg,

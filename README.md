@@ -75,8 +75,9 @@ mlb.com uses, re-implemented from scratch in vanilla HTML/CSS/JS.
     on a home-run/boundary review MLB may instead place runners. A boundary review
     with no currently credited run says “score impact pending” and does not invent
     an alternate score. If the page opens only after resolution, it shows an
-    attributable official Actual-after score when available and honestly marks
-    Before/Possible as not observed. A later end-of-plate-appearance score is not
+    attributable official Actual-after score when available and omits the
+    Before row entirely (an unobserved score is never shown, zero-filled or
+    guessed). A later end-of-plate-appearance score is not
     assigned to an earlier pitch review. For ABS,
     the feed also shows the pitch count before the challenge and the count after
     the call is overturned or stands. Challenger-team attribution is shown only
@@ -108,11 +109,18 @@ mlb.com uses, re-implemented from scratch in vanilla HTML/CSS/JS.
     **⚠️ Runs at Risk**, **✏️ Scoring Changes** and **Flagged** (payload-edit and
     vanish irregularities, never corrected) —,
     summary stats for the whole day, and an optional **sound alert** — a gentle
-    synthesized raindrop chime (three soft drops blooming into a warm two-note
-    chime, ~1.2s, pure sine tones with a light echo) when a new challenge, review,
-    or boundary call lands. It is off by default, remembers your choice per
-    browser, and never fires for routine ABS pitch challenges (the run-at-risk
-    case below is the one exception, and it uses this exact same chime).
+    ~3-second synthesized raindrop chime (six soft drops blooming into a warm
+    three-note chime, pure sine tones at low volume, designed to be heard all
+    day) when any new feed event lands (challenges, reviews, boundary calls,
+    ABS, official-scorer pending, official scoring changes). It is off by
+    default, remembers your choice per browser, and turning it on plays the
+    chime once so the alert system can be tested without waiting for a game
+    event. Rows are sorted strictly by official event time, most recent first,
+    with stable tie-breakers so a row never jumps when a later poll updates
+    its outcome; every row shows its event time to the second and links its
+    official MLB feed. The feed scans every 10 s while any game is live (30 s
+    idle) with a 5 s status sweep that triggers an immediate scan the moment a
+    new review appears, and the status line reports the measured scan time.
   - **⚠️ Runs at Risk — "could this review take a run OFF the board?"** The feed
     tracks, per review, whether the call on the field credited runs to the very
     event now under review, so an overturn could remove them from the score. When
@@ -377,7 +385,10 @@ changes) is persistent across the website:
   periodic pull remains the fallback when the stream is unavailable (static
   hosting, no `EventSource`, blocked connection).
 - **Across the website**:
-  - `reviews.html`: renders the All feed and dedicated ✏️ Scoring Changes tab.
+  - `reviews.html`: renders the All feed, dedicated ✏️ Scoring Changes tab, and a
+    separate persistent ✏️ Official Scoring — Pending & Changes table
+    (`assets/js/scoring-log.js`, 30 dates, 500 rows per date, JSON export) kept
+    apart from the alert feed so scoring writes never disrupt alerting.
   - `game.html`: dedicated **Challenges & Reviews** tab displays official scoring changes
     with full initial-call-to-final-ruling breakdown, and updates the tab badge.
   - `index.html`: scoreboard cards display the `✏️ N Scoring Change(s)` indicator.

@@ -36,7 +36,7 @@
     </div>
     <div id="date-label" class="date-label"></div>
     <div class="feed-controls">
-      <button id="sound-toggle-btn" class="btn btn-ghost" title="Toggle alert sound — a gentle raindrop chime for new challenges/reviews/boundary calls, official-scorer pending rulings and official scoring changes (not ABS), and the same chime whenever an active review could remove a run already on the scoreboard">🔇 Sound Off</button>
+      <button id="sound-toggle-btn" class="btn btn-ghost" title="Toggle alert sound — a gentle ~3-second raindrop chime for every new feed event (challenges, reviews, boundary calls, ABS, official-scorer pending, official scoring changes). Turning it on plays the chime once so you can test it.">🔇 Sound Off</button>
       <button id="notify-toggle-btn" class="btn btn-ghost" title="Toggle desktop notifications for run-at-risk reviews — a popup the moment an active review could take a run off the scoreboard">⚪ Run Alerts Off</button>
       <button id="refresh-btn" class="btn">Refresh</button>
       <span class="countdown" id="countdown" title="Seconds until the next poll"></span>
@@ -56,6 +56,30 @@
     <nav id="feed-tabs" class="tabs" aria-label="Filter feed"></nav>
 
     <section id="feed-list" class="feed-list" aria-live="polite"></section>
+
+    <section id="scoring-log-section" class="panel" aria-label="Official Scoring log">
+      <div class="panel-title">✏️ Official Scoring — Pending &amp; Changes (<span id="scoring-log-count">0</span>)</div>
+      <p class="muted small">
+        Separate persistent log for official-scorer pending rulings and official scoring changes.
+        Stored in this browser (30 dates, 500 rows per date) so it survives a refresh, and kept
+        apart from the alert feed so scoring-log writes never disrupt alerting. Every row links
+        its official MLB feed. Sorted by official event time, most recent first.
+      </p>
+      <div class="scoring-log-controls">
+        <button id="scoring-export-btn" class="btn btn-ghost" title="Download this date's scoring log as JSON">⬇ Export JSON</button>
+        <button id="scoring-clear-btn" class="btn btn-ghost" title="Clear this date's scoring log">Clear log</button>
+      </div>
+      <div class="scroll-x">
+        <table class="boxscore-table scoring-table">
+          <thead>
+            <tr><th>Event time</th><th>Game</th><th>Inning</th><th>Batter vs Pitcher</th><th>Type</th><th>Initial call</th><th>Final ruling</th><th>Score after</th><th>Source</th></tr>
+          </thead>
+          <tbody id="scoring-log-body">
+            <tr><td colspan="9" class="muted">No official-scorer pending rulings or scoring changes observed for this date yet.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
 
     <div id="status-line" class="status-line"></div>
   </main>
@@ -106,7 +130,10 @@
       kept, 500 most-recent rows) so a refresh or a later visit restores the feed rows, the
       scoring baselines and the flagged irregularities before the first scan runs; the log holds
       only observed payload data, and anything malformed in it is dropped with a console warning
-      rather than guessed.
+      rather than guessed. Official-scorer pending rulings and official scoring changes are
+      additionally kept in a separate persistent scoring log (30 dates, 500 rows per date) in the
+      ✏️ Official Scoring section above, with per-row MLB feed source links and a JSON export —
+      that log is written independently of the alert feed so scoring updates never disrupt alerting.
       <a href="flagged.html">Flagged for Review</a> — indicators, counters and
       reconstruction notes that need a human check.
       Not affiliated with MLB or MLB Advanced Media.
@@ -117,6 +144,7 @@
   <script src="assets/js/ui.js"></script>
   <script src="assets/js/reviews.js"></script>
   <script src="assets/js/feed-log.js"></script>
+  <script src="assets/js/scoring-log.js"></script>
   <script src="assets/js/reviews-feed.js"></script>
 </body>
 </html>

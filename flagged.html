@@ -953,6 +953,155 @@
       </table>
     </section>
 
+    <!-- ===== 01b2ae54: MLB Live PBP Alert Updates (2026-12-07) ===== -->
+    <section class="panel" id="session-01b2ae54">
+      <div class="panel-title">15 · MLB Live PBP Alert Updates — fixes, verification and open items (session 01b2ae54, 2026-12-07)</div>
+      <p>
+        This pass implements the Alert Updates notes on top of
+        <a href="https://github.com/snapquast73-boop/LIVPBP2/pull/47" target="_blank" rel="noopener">PR #47</a>
+        (stable event-time sort + pitch-event timestamps, kept — no duplicate work).
+        Every changed field below was re-checked against the official StatsAPI shapes in
+        <a href="docs/verification-report.md">docs/verification-report.md</a> §10; each row links its
+        official source. Anything that could not be confirmed is left blank and flagged here.
+      </p>
+      <table>
+        <thead><tr><th>Item</th><th>Status</th><th>Finding (with the official source)</th><th>Official source</th></tr></thead>
+        <tbody>
+          <tr>
+            <td>Tracker bloat (“Official payload: reviewType … inProgress … isOverturned … challengeTeamId …”)</td>
+            <td class="ok">✓ Fixed</td>
+            <td>The feed card no longer renders the raw <code>reviewType</code> code (previously shown as
+            “code MC”), and no <code>inProgress</code>/<code>isOverturned</code> booleans or
+            <code>challengeTeamId</code> values are displayed anywhere. The human outcome pill
+            (“Under Review” / “Overturned” / “Call Stands / Confirmed”) and the official play
+            description carry the meaning. <code>challengeTeamId</code> semantics remain unverified
+            (§2/§10/§12) — it is still not requested for display and never used for attribution.</td>
+            <td><a href="https://statsapi.mlb.com/api/v1.1/game/824027/feed/live?fields=liveData,plays,allPlays,reviewDetails,reviewType,isOverturned,inProgress" target="_blank" rel="noopener">statsapi.mlb.com reviewDetails</a></td>
+          </tr>
+          <tr>
+            <td>“Before-review score was not observed” shown for a page opened after the ruling (e.g. 823088:66:p:MC)</td>
+            <td class="ok">✓ Fixed</td>
+            <td>The “Before review” row is now gated on <code>scoreBeforeObserved</code>: true only when the
+            review was first seen while still <code>inProgress</code> (observed live), sticky across later
+            polls via <code>FeedLog.mergeRow</code>. A page opened after the ruling omits the row entirely —
+            the score is never zero-filled or guessed. The game page tracks the same flag in memory.
+            The underlying score is the previous play's <code>result.awayScore/homeScore</code>.</td>
+            <td><a href="https://statsapi.mlb.com/api/v1.1/game/824027/feed/live?fields=liveData,plays,allPlays,about,atBatIndex,result,awayScore,homeScore,reviewDetails,reviewType,isOverturned,inProgress" target="_blank" rel="noopener">statsapi.mlb.com scores + reviewDetails</a></td>
+          </tr>
+          <tr>
+            <td>Event timestamp vs retrieval timestamp</td>
+            <td class="ok">✓ Fixed</td>
+            <td>Every row is timestamped by the play's official <code>about.endTime</code>/<code>startTime</code>
+            (pitch reviews: the pitch event's own time), never by <code>new Date()</code>. Scoring changes,
+            payload-edit irregularities and vanished-play irregularities — previously stamped with the poll
+            time — now use the play event time from the snapshot. The UI shows the event time to the second
+            (<code>UI.formatTimestamp</code>).</td>
+            <td><a href="https://statsapi.mlb.com/api/v1.1/game/824027/feed/live?fields=liveData,plays,allPlays,about,atBatIndex,startTime,endTime" target="_blank" rel="noopener">statsapi.mlb.com about times</a></td>
+          </tr>
+          <tr>
+            <td>Feed jumping / unstable order</td>
+            <td class="ok">✓ Fixed</td>
+            <td>All three sort sites (feed-log normalize/merge, Replay Feed render, game-page reviews) now use
+            one stable comparator: event time descending (parsed dates, not string compare), then
+            <code>gamePk</code>, <code>atBatIndex</code>, <code>id</code>. Merges keep the earliest event time
+            and the earliest <code>firstSeenAt</code>, so a later poll updating an outcome can never move a
+            row. Most recent event is always at the top.</td>
+            <td><a href="https://statsapi.mlb.com/api/v1.1/game/824027/feed/live?fields=liveData,plays,allPlays,about,atBatIndex,startTime,endTime" target="_blank" rel="noopener">statsapi.mlb.com about times</a></td>
+          </tr>
+          <tr>
+            <td>Latency (fastest safe feed for PBP, challenges, reviews, pending, scoring changes)</td>
+            <td class="ok">✓ Improved</td>
+            <td>Replay Feed full scan 20 s → <strong>10 s</strong> live (30 s idle) plus a lean 5 s status sweep
+            that triggers an immediate full scan the moment a new review status appears; scoreboard full
+            poll 20 s → <strong>10 s</strong>; game page stays at <strong>3 s</strong> (single feed, fastest).
+            The status line reports the measured scan duration. All cadences respect the HTTP 429 quiet
+            period. No new endpoint; the sweep uses the already-verified
+            <code>GET /api/v1/schedule</code> status projection.</td>
+            <td><a href="https://statsapi.mlb.com/api/v1/schedule?sportId=1&amp;date=2026-06-01&amp;fields=dates,games,gamePk,status,abstractGameState,statusCode,flags,inReview" target="_blank" rel="noopener">statsapi.mlb.com schedule status</a></td>
+          </tr>
+          <tr>
+            <td>Alert sound (pleasant ~3 s raindrop, toggle to test, all feed events)</td>
+            <td class="ok">✓ Fixed</td>
+            <td>The chime is now a ~3 s synthesized raindrop (six soft drops over ~1.4 s blooming into a warm
+            three-note chime, low volume, pure WebAudio). The toggle plays it once when turned on (test
+            without waiting for a game event). The alert filter now chimes for <em>every</em> fresh feed
+            event — challenges, reviews, boundary calls, ABS, official-scorer pending and official scoring
+            changes — except Flagged-tab irregularities (data-quality notes, not game events). Previously
+            ABS and scoring changes were excluded despite the button title promising scoring-change chimes.</td>
+            <td>— (browser audio; no official source — behavior verified by <code>tools/scoring-log-test.mjs</code> and manual toggle test)</td>
+          </tr>
+          <tr>
+            <td>Full live-state capture (score, pitch count, outs, pitcher, batter, to the second)</td>
+            <td class="ok">✓ Improved</td>
+            <td>Each review/pending row now carries <code>outs</code>, <code>balls</code>, <code>strikes</code>,
+            <code>pitchCount</code>, batter/pitcher ids+names, <code>scoreBefore</code>/<code>scoreActual</code>,
+            the exact official <code>result.description</code> wording, and the event time to the second —
+            all read from the payload, never counted or inferred. The game page shows the same state in its
+            live at-bat module and now also lists pending rulings and in-memory scoring changes in the
+            Challenges &amp; Reviews tab.</td>
+            <td><a href="https://statsapi.mlb.com/api/v1.1/game/824027/feed/live?fields=liveData,plays,allPlays,about,atBatIndex,count,balls,strikes,outs,playEvents,isPitch,matchup,batter,pitcher,fullName,id,startTime,endTime,result,description,awayScore,homeScore" target="_blank" rel="noopener">statsapi.mlb.com live state</a></td>
+          </tr>
+          <tr>
+            <td>Separate persistent Official Scoring log (pending + changes, survives refresh)</td>
+            <td class="ok">✓ Implemented</td>
+            <td>New <code>assets/js/scoring-log.js</code> with its own <code>localStorage</code> key
+            (<code>livpbp_scoring_log_</code>, 30 dates × 500 rows), rendered in the dedicated
+            “✏️ Official Scoring — Pending &amp; Changes” table on <code>reviews.html</code> with per-row
+            MLB feed source links and a JSON export. Dual-written inside <code>try/catch</code> so a
+            scoring-log failure can never break or reorder the alert feed. Pending codes are the verified
+            <code>os_ruling_pending_primary/prior</code> event types; changes are snapshot reclassifications
+            (the payload carries no scoring-change marker — §5).</td>
+            <td><a href="https://statsapi.mlb.com/api/v1/eventTypes?fields=eventTypes,code,description" target="_blank" rel="noopener">statsapi.mlb.com eventTypes</a> · <a href="https://www.mlb.com/official-information/scoring-changes" target="_blank" rel="noopener">MLB scoring-changes log</a></td>
+          </tr>
+          <tr>
+            <td>Per-row official source links (every table row)</td>
+            <td class="ok">✓ Fixed</td>
+            <td>Every Replay Feed card, game-page review card and scoring-log row now links its official
+            <code>GET /api/v1.1/game/{gamePk}/feed/live</code> URL. Linescore/box-score rows already carried
+            source links (kept). Values that cannot be confirmed remain blank — never inferred.</td>
+            <td><a href="https://statsapi.mlb.com/api/v1.1/game/824027/feed/live" target="_blank" rel="noopener">statsapi.mlb.com feed/live</a></td>
+          </tr>
+          <tr>
+            <td>“Finals are re-scanned for 30 minutes after they end” (reviews.html footer)</td>
+            <td class="warn">⚑ Flagged — text vs code</td>
+            <td>The footer claims finals are re-scanned for 30 minutes (at most every 30 s) to catch late
+            rulings. The code scans every non-Preview game on the same 10 s/30 s clock with no 30-minute
+            window or post-final cadence — the claim is not implemented as written. Left flagged for a
+            human decision: implement the window, or correct the footer text. No behavior was changed in
+            this pass to match the text.</td>
+            <td><a href="https://statsapi.mlb.com/api/v1.1/game/824027/feed/live?fields=gameData,status,abstractGameState,detailedState" target="_blank" rel="noopener">statsapi.mlb.com game status</a></td>
+          </tr>
+          <tr>
+            <td>Alert-sound loudness / pleasantness across devices</td>
+            <td class="unverified">Unverified — human listening check</td>
+            <td>The ~3 s raindrop is synthesized at low volume (0.07–0.09 gain) and verified structurally
+            (<code>tools/scoring-log-test.mjs</code> checks the bloom timing), but “pleasant all day” is a
+            subjective judgment no test can make. <strong>Human check requested:</strong> toggle Sound On on
+            the Replay Feed and listen; report if the level or timbre needs adjusting.</td>
+            <td>— (no official source; left blank per policy)</td>
+          </tr>
+          <tr>
+            <td>Carried forward (unchanged by this pass)</td>
+            <td class="warn">⚑ Non-blocking</td>
+            <td>Original-site parity unprovable (upstream repo 404, §2); <code>challengeTeamId</code> semantics
+            unverified (§2/§10/§12 — still not used for attribution); reconstructed hit-forecast coefficients
+            (labelled estimate, §12c); logo/headshot CDN HTTP 500 to non-browser clients (§7/§14);
+            “call stands” vs “call confirmed” (§2); public-deployment permission question
+            (<code>docs/api-compliance.md</code>). None of these block this pass.</td>
+            <td><a href="https://statsapi.mlb.com/api/v1/gameStatus" target="_blank" rel="noopener">statsapi.mlb.com gameStatus</a></td>
+          </tr>
+        </tbody>
+      </table>
+      <p class="muted small">
+        Checks on this pass's tree: <code>node --check</code> clean on all 10 scripts;
+        <code>tools/review-test.mjs</code> 16/16 · <code>tools/hit-model-test.mjs</code> 23/23 ·
+        <code>tools/reviews-feed-test.mjs</code> 6/6 · <code>tools/scoring-log-test.mjs</code> 10/10 (new) ·
+        <code>tools/feed-fields-test.mjs</code> 9/9 · <code>tools/empty-state-test.mjs</code> 3/3 ·
+        <code>tools/server-test.mjs</code> 6/6 · <code>tools/page-render-test.mjs</code> 8 pages / 0 failed ·
+        <code>tools/link-check.mjs</code> clean · <code>tools/check-local-links.py</code> clean.
+      </p>
+    </section>
+
 <footer class="site-footer">
       <p>
         Unofficial fan project. Not affiliated with MLB or MLB Advanced Media.

@@ -49,15 +49,31 @@ Limits, stated plainly:
 
 | Surface | What is shown |
 | --- | --- |
-| `reviews.html` → **✏️ Scoring Changes** tab | every observed change for the date, with initial call → final ruling, score after the play, attribution |
+| `reviews.html` → **✏️ Official Scoring — Pending & Changes** section | every observed pending ruling and change for the date in a table (event time, game, inning, batter vs pitcher, type, initial call, final ruling, score after, MLB feed source link), sorted by official event time, most recent first |
+| `reviews.html` → **✏️ Scoring Changes** tab | the same changes inline with the review feed |
 | `reviews.html` → **All** tab | the same rows inline with the review feed |
-| `game.html` → **Challenges & Reviews** tab | each game's reviews; scoring-change rows for that game are counted in the tab badge source data |
+| `game.html` → **Challenges & Reviews** tab | each game's reviews, pending rulings and in-memory scoring changes for that game |
 | `index.html` → game cards | `✏️ N scoring change(s)` badge, read from the persisted feed log for that date |
 
-## Persistence
+## Persistence (separate scoring log)
 
-Rows live in the per-date feed log (`localStorage`, newest seven dates, 500
-most-recent rows) and, when `server.mjs` is running, in
-`data/feed-log-<date>.json` with a server-sent-events push to every other open
-page. On GitHub Pages only the `localStorage` layer exists, which is why the
-server bridge fails open instead of breaking the page.
+Pending rulings and scoring changes are dual-written to a **separate** scoring
+log (`assets/js/scoring-log.js`, `localStorage` prefix `livpbp_scoring_log_`,
+newest 30 dates, 500 rows per date) in addition to the alert feed log. The
+scoring log has its own envelope, sort and storage key, and its writes are
+wrapped in `try/catch` so a scoring-log failure can never break or reorder the
+alert feed — the two systems share no mutable state. The section survives a
+page refresh because it lives in `localStorage`; it offers a JSON export
+(`⬇ Export JSON`) and a per-date clear. On GitHub Pages only the
+`localStorage` layer exists (the optional `server.mjs` does not run there),
+which is why both logs fail open instead of breaking the page. When
+`server.mjs` is running, the alert feed log (which also carries the scoring
+rows) is additionally persisted in `data/feed-log-<date>.json` with a
+server-sent-events push to every other open page.
+
+## Event times
+
+Every scoring row is timestamped by the **play's official event time**
+(`about.endTime` / `about.startTime` from the feed), never by the poll time —
+so rows sort by when the play happened and never jump when a later poll
+updates a ruling. The table shows the event time to the second.
