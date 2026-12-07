@@ -84,24 +84,6 @@
     <div id="status-line" class="status-line"></div>
   </main>
 
-  <style>
-    /* Official Scoring section — local to this page; tables reuse .linescore-table */
-    .scoring-log { margin: 18px 0 6px; border: 1px solid var(--border);
-      border-radius: var(--radius); background: var(--surface-2, var(--surface, #141a22));
-      padding: 10px 14px; }
-    .scoring-log summary { cursor: pointer; display: flex; gap: 12px; align-items: baseline;
-      flex-wrap: wrap; list-style: none; }
-    .scoring-log summary::-webkit-details-marker { display: none; }
-    .scoring-log-title { font-weight: 700; }
-    .scoring-log-count { background: #e3b341; color: #1a1408; border-radius: 10px;
-      padding: 0 8px; font-size: 12px; font-weight: 700; }
-    .scoring-log-count:empty { display: none; }
-    .scoring-log-note { margin: 8px 0; }
-    .scoring-table-wrap { overflow-x: auto; }
-    .scoring-log-table td { font-size: 12px; vertical-align: top; text-align: left; }
-    .scoring-time { white-space: nowrap; font-variant-numeric: tabular-nums; }
-  </style>
-
   <footer class="site-footer">
     <p>
       Unofficial fan project. Live data via the public MLB StatsAPI
@@ -155,16 +137,6 @@
       <a href="flagged.html">Flagged for Review</a> — indicators, counters and
       reconstruction notes that need a human check.
       Not affiliated with MLB or MLB Advanced Media.
-    </p>
-    <p class="muted small">
-      <strong>Official Scoring — Pending &amp; Changes</strong> (above the footer, in its own
-      persistent section) is logged per date in this browser by
-      <code>assets/js/scoring-log.js</code>, independent of the alert feed and its sound: rows are
-      the at-bat’s own official event timestamp (to the second), the official wording before and
-      after (or the pending-ruling description), and the official score after the play. To make the
-      log durable across machines instead of per-browser, point it at the optional local persistence
-      server used by the feed log (<code>server.mjs</code>) or export it — static GitHub Pages has no
-      shared store of its own.
     </p>
   </footer>
 

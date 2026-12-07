@@ -368,15 +368,13 @@
       var game = result.scannable[idx];
       var gamePk = String((feed.gameData && feed.gameData.game && feed.gameData.game.pk) ||
         (game && game.gamePk) || idx);
-      // The previous poll's snapshot tells extractors which pre-review scores
-      // were actually observed, so unobserved "before" scores stay out of the UI.
-      var snap = Reviews.snapshotPlays(feed);
-      var prev = (log.snapshots && log.snapshots[gamePk]) || null;
-      var reviews = Reviews.extractGameReviews(feed, prev);
-      var pending = Reviews.extractPendingRulings(feed, prev);
+      var reviews = Reviews.extractGameReviews(feed);
+      var pending = Reviews.extractPendingRulings(feed);
       collected = collected.concat(reviews, pending);
 
       // Scoring changes: diff against the previous observation.
+      var snap = Reviews.snapshotPlays(feed);
+      var prev = (log.snapshots && log.snapshots[gamePk]) || null;
       if (prev) {
         var diff = Reviews.diffSnapshots(prev, snap);
         collected = collected.concat(diff.changes);
@@ -425,10 +423,6 @@
     });
     fresh.forEach(function (row) { seenIds[row.id] = true; });
 
-    // Alert on every feed event worth alerted to: challenges (manager,
-    // player or umpire), ABS challenges, reviews, boundary calls, official
-    // scorer pending rulings and official scoring changes. Data-quality
-    // irregularity notes stay silent.
     var alertable = fresh.filter(function (row) {
       return row.category !== 'irregularity';
     });
@@ -650,7 +644,6 @@
       rows.push('<div class="tracker-row"><span class="stat-lbl">Actual after</span><span>' +
         UI.esc(fmtScore(e.scoreActual)) + ' <span class="muted">(official score after the reviewed play)</span></span></div>');
     }
-    if (!rows.length) return '';
     return '<div class="tracker">' + rows.join('') + '</div>';
   }
 

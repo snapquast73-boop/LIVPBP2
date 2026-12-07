@@ -21,29 +21,6 @@
   var MAX_ROWS = 500;
   var SAVE_COALESCE_MS = 1000;
 
-  /**
-   * Stable feed ordering: newest event first; ties broken by game, then
-   * at-bat, then id, so rows with equal timestamps never shuffle between
-   * polls. Mirrors Reviews.compareEntries (this module must not depend on
-   * load order, so the comparator is duplicated, not shared).
-   */
-  function compareEntries(a, b) {
-    var ta = String((a && a.timestamp) || '');
-    var tb = String((b && b.timestamp) || '');
-    if (ta !== tb) return tb.localeCompare(ta);
-    var ga = String((a && a.gamePk) || '');
-    var gb = String((b && b.gamePk) || '');
-    if (ga !== gb) return ga.localeCompare(gb);
-    var ia = a && typeof a.atBatIndex === 'number' ? a.atBatIndex : null;
-    var ib = b && typeof b.atBatIndex === 'number' ? b.atBatIndex : null;
-    if (ia !== ib) {
-      if (ia === null) return 1;
-      if (ib === null) return -1;
-      return ib - ia;
-    }
-    return String((a && a.id) || '').localeCompare(String((b && b.id) || ''));
-  }
-
   function emptyLog(dateStr) {
     return {
       v: 1,

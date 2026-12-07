@@ -126,7 +126,7 @@ mlb.com uses, re-implemented from scratch in vanilla HTML/CSS/JS.
     event now under review, so an overturn could remove them from the score. When
     it can, you get, immediately: the **same gentle raindrop chime** used for any
     new review (one alert sound for the whole page — it is literally the same
-    audio graph, and shares its 3.5 s cooldown), an
+    audio graph, and shares its 2.5s cooldown), an
     optional **desktop notification**, a persistent **red banner** at the top of
     the page listing every affected game with the call-stands score and — only
     when the payload actually supports it — the score if the runs come off,
