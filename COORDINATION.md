@@ -729,3 +729,24 @@ updated outcome on an existing row becomes visible only at the next order change
 flagged for a decision.
 
 e37d549 (Feed repaint stability + two server merge defects (delta on top of main))
+
+### Merge & deployment record — session 1088becd (2026-12-07)
+
+[PR #52](https://github.com/snapquast73-boop/LIVPBP2/pull/52) ("Feed repaint stability + two server merge defects")
+merged with `--merge` on 2026-12-07T23:47:31Z as `d9a80309c8de6ec67467524fff54a1b6c7615eed`.
+
+- **Checks:** the `verify` check passed on each PR head (`e37d549`, `cf7357c`, `c276c6a` — 18–20 s each) and on
+  the merge commit. Locally on the merged tree: `npm test` review-test 16 · hit-model-test 23 ·
+  reviews-feed-test 10 · scoring-log-test 10 · feed-fields-test 9 · page-render-test 9 pages / 0 failed ·
+  empty-state-test 3 · link-check clean; `node tools/server-test.mjs` 8/8; `check-local-links.py` clean.
+- **Pages:** `gh api repos/snapquast73-boop/LIVPBP2/pages/builds/latest` reports `status: "built"`,
+  `error: null` for `d9a8030`, `html_url` <https://snapquast73-boop.github.io/LIVPBP2/>.
+- **Not verified:** the deployed pages could **not** be fetched from this sandbox — outbound access was limited
+  to `github.com`/`api.github.com`/`npm`, and `snapquast73-boop.github.io` returned no connection. The deploy
+  claim above rests on GitHub's own Pages build record, not on a fetch of the live page. `statsapi.mlb.com` was
+  likewise unreachable, so no live StatsAPI claim is made anywhere in this session's work.
+- **Rebase conflicts:** `COORDINATION.md` (twice) and `flagged.html` (once) as PRs #51 and #53 merged mid-flight.
+  `flagged.html` was resolved by keeping session `040fda90`'s §17 intact and renumbering this session's section
+  to **§18** (including its §18a/§18b sub-references in the board, `verify-site.yml` and the record below).
+  No other session's work was discarded.
+
