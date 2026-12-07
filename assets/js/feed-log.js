@@ -47,9 +47,7 @@
       seen[row.id] = true;
       deduped.push(row);
     });
-    deduped.sort(function (a, b) {
-      return String(b.timestamp || '').localeCompare(String(a.timestamp || ''));
-    });
+    deduped.sort(compareEntries);
     return {
       v: 1,
       date: dateStr,
@@ -91,6 +89,63 @@
     }
   }
 
+  /* ------------------------------------------------------------- ordering */
+
+  /**
+   * Event clock in ms, NaN when the row carries no official time.
+   * Rows store ISO strings; a numeric `sortMs` is accepted as a fallback for
+   * older persisted rows that predate the ISO field.
+   */
+  function rowTime(row) {
+    if (!row) return NaN;
+    var t = Date.parse(row.timestamp || '');
+    if (Number.isFinite(t)) return t;
+    if (Number.isFinite(row.sortMs)) return row.sortMs;
+    return NaN;
+  }
+
+  /**
+   * Canonical feed order: newest EVENT first.
+   *
+   * Every feed and the persisted log use this one comparator, so a row can never
+   * be re-ordered by a later poll: the key is the event's own official clock
+   * (`row.timestamp`), never the time the browser retrieved it (`observedAt`).
+   * Ties fall back to a stable, deterministic id comparison. Rows with no
+   * observed clock sort last instead of jumping to the top.
+   */
+  function compareEntries(a, b) {
+    var ta = rowTime(a);
+    var tb = rowTime(b);
+    var na = Number.isFinite(ta);
+    var nb = Number.isFinite(tb);
+    if (na && nb && ta !== tb) return tb - ta;
+    if (na !== nb) return na ? -1 : 1;
+    var ia = String((a && a.id) || '');
+    var ib = String((b && b.id) || '');
+    return ia < ib ? -1 : ia > ib ? 1 : 0;
+  }
+
+  /** Sort in place (canonical order) and return the array. */
+  function sortEntries(rows) {
+    return rows.sort(compareEntries);
+  }
+
+  /**
+   * Re-sort only when the canonical order actually changed.
+   *
+   * DOM rows are appended in feed order. Rewriting the list while a reader is
+   * scrolling is what makes a feed look jumpy, so the renderer keeps the list
+   * static unless the order — not merely the contents — changed. Returns true
+   * when the caller should re-render.
+   */
+  function orderChanged(prevIds, rows) {
+    if (!Array.isArray(prevIds) || prevIds.length !== rows.length) return true;
+    for (var i = 0; i < rows.length; i += 1) {
+      if (prevIds[i] !== String((rows[i] && rows[i].id) || '')) return true;
+    }
+    return false;
+  }
+
   function pruneOldDates() {
     try {
       var keys = [];
@@ -112,13 +167,19 @@
     var byId = {};
     base.entries.concat(incoming.entries).forEach(function (row) {
       var prev = byId[row.id];
-      if (!prev || String(row.timestamp || '') >= String(prev.timestamp || '')) byId[row.id] = row;
+      // Keep the copy with the newer observedAt (i.e. the more recently updated
+      // state of the same event); the display order comes from the event clock.
+      var prevSeen = prev ? Date.parse(prev.observedAt || '') : NaN;
+      var nextSeen = Date.parse(row.observedAt || '');
+      if (!prev) { byId[row.id] = row; return; }
+      // A row with no observedAt is a legacy row: let the incoming copy replace
+      // it so it gains the field. Otherwise the more recently observed copy wins.
+      if (!Number.isFinite(prevSeen)) { byId[row.id] = row; return; }
+      if (Number.isFinite(nextSeen) && nextSeen >= prevSeen) byId[row.id] = row;
     });
     var merged = emptyLog(base.date);
     merged.entries = Object.keys(byId).map(function (k) { return byId[k]; });
-    merged.entries.sort(function (x, y) {
-      return String(y.timestamp || '').localeCompare(String(x.timestamp || ''));
-    });
+    sortEntries(merged.entries);
     merged.entries = merged.entries.slice(0, MAX_ROWS);
     merged.order = base.order.concat(incoming.order.filter(function (k) {
       return base.order.indexOf(k) === -1;
@@ -247,6 +308,10 @@
     saveDate: saveDate,
     mergeLogs: mergeLogs,
     normalize: normalize,
+    compareEntries: compareEntries,
+    sortEntries: sortEntries,
+    orderChanged: orderChanged,
+    rowTime: rowTime,
     subscribe: subscribe,
     probeServer: probeServer,
     isServerAvailable: function () { return serverAvailable === true; },

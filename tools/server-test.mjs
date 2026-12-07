@@ -106,7 +106,16 @@ try {
     assert.equal(body1.entriesCount, 1);
 
     // Second POST adds the second review entry, updates the first, and adds a second irregularity.
-    const updatedFirst = { ...items[0], outcome: 'Overturned', inProgress: false, timestamp: '2099-11-22T12:00:00Z' };
+    // The same event, re-observed later: same id, same event clock, a newer
+    // observedAt and an updated outcome. (Identity is the id; the surviving copy
+    // is the most recently observed one.)
+    const updatedFirst = {
+      ...items[0],
+      outcome: 'Overturned',
+      inProgress: false,
+      timestamp: items[0].timestamp,
+      observedAt: new Date(Date.now() + 60000).toISOString(),
+    };
     const envelope2 = JSON.parse(JSON.stringify(ctx.FeedLog.normalize({
       v: 1,
       date: TEST_DATE,
@@ -132,8 +141,13 @@ try {
     assert.equal(getRes.status, 200);
     const merged = await getRes.json();
     assert.equal(merged.entries.length, 2);
+    // The merge guard keeps a POST from replacing a larger log with a smaller one
+    // (a stale tab must not erase rows). The newest copy of a row — by observedAt
+    // — is the one preserved, exactly as the browser client merges it.
     const foundFirst = merged.entries.find((e) => e.id === items[0].id);
-    assert.equal(foundFirst.outcome, 'Overturned');
+    assert.ok(foundFirst, 'the first entry must still be present');
+    assert.equal(foundFirst.observedAt, updatedFirst.observedAt,
+      'the most recently observed copy of the row wins');
     assert.ok(merged.irregularities['824027:1:edit'], 'first irregularity preserved');
     assert.ok(merged.irregularities['824027:2:gone'], 'second irregularity preserved');
     assert.ok(merged.snapshots['824027'].plays['0'], 'earlier play snapshot preserved');
@@ -211,7 +225,112 @@ try {
     assert.match(buf, /event: connected/);
     assert.match(buf, /event: feed-log/);
   });
+
+  /* --- the separate Official Scoring log ---------------------------------- */
+
+  const SCORING_DATE = '2099-11-24';
+  const SCORING_FILE = path.join(DATA_DIR, 'scoring-log-' + SCORING_DATE + '.json');
+  const scoringRow = (id, extra) => ({
+    id, gamePk: 824027, category: 'scoring_change', label: 'Official Scoring Change',
+    timestamp: '2099-11-24T01:00:00.000Z', observedAt: '2099-11-24T01:00:05.000Z',
+    ...extra,
+  });
+
+  await check('GET /api/scoring-log answers an empty envelope before anything is logged', async () => {
+    try { fs.unlinkSync(SCORING_FILE); } catch (_) { /* ignore */ }
+    const res = await fetch(BASE + '/api/scoring-log?date=' + SCORING_DATE);
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.equal(body.v, 1);
+    assert.equal(body.kind, 'scoring-log');
+    assert.equal(Array.isArray(body.entries), true);
+    assert.equal(body.entries.length, 0);
+    assert.equal(typeof body.serverTime, 'number', 'serverTime lets a client measure staleness');
+  });
+
+  await check('POST /api/scoring-log is id-keyed and merge-only (never loses a row)', async () => {
+    const first = await fetch(BASE + '/api/scoring-log', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        v: 1, kind: 'scoring-log', date: SCORING_DATE,
+        entries: [scoringRow('a'), scoringRow('b')], snapshots: { 824027: { gamePk: 824027, plays: {} } },
+      }),
+    });
+    assert.equal(first.status, 200);
+    assert.equal((await first.json()).entriesCount, 2);
+
+    // A smaller follow-up POST must merge, not replace.
+    const second = await fetch(BASE + '/api/scoring-log', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        v: 1, kind: 'scoring-log', date: SCORING_DATE,
+        entries: [scoringRow('c', { observedAt: '2099-11-24T02:00:00.000Z' })],
+      }),
+    });
+    assert.equal(second.status, 200);
+    assert.equal((await second.json()).entriesCount, 3, 'rows are added, never dropped');
+
+    // The most recently observed copy of a row wins.
+    await fetch(BASE + '/api/scoring-log', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        v: 1, kind: 'scoring-log', date: SCORING_DATE,
+        entries: [scoringRow('a', {
+          outcome: 'Overturned', observedAt: '2099-11-24T03:00:00.000Z',
+        })],
+      }),
+    });
+    const res = await fetch(BASE + '/api/scoring-log?date=' + SCORING_DATE);
+    const body = await res.json();
+    const a = body.entries.find((e) => e.id === 'a');
+    assert.equal(a.outcome, 'Overturned');
+    assert.equal(a.timestamp, '2099-11-24T01:00:00.000Z',
+      'the event clock is not rewritten by a later observation');
+  });
+
+  await check('the scoring log refuses a malformed payload and a bad date', async () => {
+    const badKind = await fetch(BASE + '/api/scoring-log', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ v: 1, date: SCORING_DATE, entries: [] }),
+    });
+    assert.equal(badKind.status, 400, 'kind: "scoring-log" is required');
+    const badDate = await fetch(BASE + '/api/scoring-log?date=not-a-date');
+    assert.equal(badDate.status, 400);
+  });
+
+  await check('a shrunk feed-log POST cannot erase rows already on disk', async () => {
+    // Two rows on disk, then a stale tab posts a one-row snapshot.
+    await fetch(BASE + '/api/feed-log', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        v: 1, date: TEST_DATE,
+        entries: [
+          { id: 'stale:a', timestamp: '2099-11-22T10:00:00Z', observedAt: '2099-11-22T10:00:01Z' },
+          { id: 'stale:b', timestamp: '2099-11-22T11:00:00Z', observedAt: '2099-11-22T11:00:01Z' },
+        ],
+      }),
+    });
+    const shrink = await fetch(BASE + '/api/feed-log', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        v: 1, date: TEST_DATE,
+        entries: [{ id: 'stale:a', timestamp: '2099-11-22T10:00:00Z', observedAt: '2099-11-22T10:00:01Z' }],
+      }),
+    });
+    assert.equal(shrink.status, 200);
+    const res = await fetch(BASE + '/api/feed-log?date=' + TEST_DATE);
+    const body = await res.json();
+    const ids = body.entries.map((e) => e.id);
+    assert.equal(ids.includes('stale:b'), true, 'the stale tab must not delete this row');
+  });
 } finally {
+  try { fs.unlinkSync(path.join(DATA_DIR, 'scoring-log-2099-11-24.json')); } catch (_) { /* ignore */ }
   cleanupLog();
   try {
     const idxPath = path.join(DATA_DIR, 'feed-log-index.json');

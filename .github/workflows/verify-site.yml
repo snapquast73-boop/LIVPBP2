@@ -40,5 +40,8 @@ jobs:
       - name: Run deterministic test suite (offline, fixture-based)
         run: npm test
 
+      - name: Run the persistence-server contract checks
+        run: npm run test:server
+
       - name: Check internal links and asset references
         run: node tools/link-check.mjs

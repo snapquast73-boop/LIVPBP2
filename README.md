@@ -303,6 +303,7 @@ for archived games the request is scoped to the feed's game season.
 ├── index.html                 # Scoreboard page (all games for a date)
 ├── game.html                  # Game page (?gamePk=<id>)
 ├── reviews.html               # All-games Replay Feed (live chat-style review feed)
+├── scoring.html               # Official Scoring Log (pending rulings + scoring changes, refresh-proof)
 ├── 404.html
 ├── flagged.html               # irregularities + unverified values, with source links
 ├── COORDINATION.md            # shared task board for the rebuilding sessions
@@ -314,7 +315,8 @@ for archived games the request is scoped to the feed's game season.
 ├── tools/
 │   ├── review-test.mjs        # parser / counters / diffs
 │   ├── hit-model-test.mjs     # hit-forecast model
-│   ├── reviews-feed-test.mjs  # feed-log persistence + merge
+│   ├── reviews-feed-test.mjs  # feed-log persistence + merge + event-time ordering
+│   ├── scoring-log-test.mjs   # separate scoring log: baseline, change detection, refresh persistence
 │   ├── feed-fields-test.mjs   # FEED_FIELDS reviewDetails projection regression check
 │   ├── page-render-test.mjs   # end-to-end page render + live-polling check (jsdom)
 │   ├── empty-state-test.mjs   # off-day / empty-slate wording (jsdom)
@@ -328,6 +330,7 @@ for archived games the request is scoped to the feed's game season.
 │       ├── ui.js              # Shared UI: team logos, colors, count dots, runners diamond
 │       ├── reviews.js         # Challenge & replay review parser (Manager, Crew Chief, ABS)
 │       ├── reviews-feed.js    # All-games Replay Feed logic (diff helpers + page)
+│       ├── scoring-log.js     # Official Scoring Log page logic (own storage, own poll, no alerts)
 │       ├── scoreboard.js      # Scoreboard page logic
 │       ├── props.js           # Two-sided hit model, stat cache, Props & Matchup tab
 │       └── game.js            # Game page logic (live "at bat" module, linescore, box, PBP)
@@ -356,7 +359,9 @@ To run the deterministic, network-free checks:
 ```bash
 node tools/review-test.mjs            # challenge/review parser, counters, scoring changes, irregularities
 node tools/hit-model-test.mjs         # two-sided hit forecast model (log5, clamps, count, form, splits)
-node tools/reviews-feed-test.mjs      # Replay Feed persistence: merge, idempotency, row cap, round-trip
+node tools/reviews-feed-test.mjs      # Replay Feed persistence: merge, idempotency, row cap, event-time order
+node tools/scoring-log-test.mjs       # Official Scoring Log: baseline, change detection, refresh persistence
+node tools/server-test.mjs            # optional server: feed-log + scoring-log contracts, stream, URL safety
 node tools/feed-fields-test.mjs       # `fields` projection keeps reviewDetails leaves + playEvents index binding
 node tools/page-render-test.mjs       # end-to-end render of all three pages in jsdom (needs `npm i jsdom`)
 node tools/empty-state-test.mjs       # off-day / empty-slate wording (needs jsdom)
@@ -421,11 +426,60 @@ references; it is a validation check, not a deployment workflow.
   (11–14) also work.
 - **Refresh rate:** `LIVE_POLL_MS` / `IDLE_POLL_MS` / `FINAL_POLL_MS` in
   `assets/js/game.js`; `LIVE_POLL_MS` / `IDLE_POLL_MS` / `STATUS_SWEEP_MS` in
-  `assets/js/scoreboard.js`; `LIVE_SCAN_MS` / `IDLE_SCAN_MS` in
-  `assets/js/reviews-feed.js`.
+  `assets/js/scoreboard.js`; `LIVE_SCAN_MS` / `WARM_SCAN_MS` / `IDLE_SCAN_MS` in
+  `assets/js/reviews-feed.js`; `LIVE_POLL_MS` / `IDLE_POLL_MS` in
+  `assets/js/scoring-log.js`.
 - **Model inputs:** `LEAGUE`, `REGRESS_BATTER`, `REGRESS_PITCHER`, `MAX_LOGITS`,
   `CLAMP`, `CLAMP_WITH_COUNT` and `COUNT_FACTORS` in `assets/js/props.js`.
 - **Theme:** the CSS custom properties at the top of `assets/css/style.css`.
+
+## Feed order, timestamps and the alert sound
+
+These are the rules the Replay Feed and the Official Scoring Log are written to.
+
+**Order is by event time, newest first — never by when the page fetched it.**
+Every row stores the event's own official clock (`about.endTime`, or a pitch
+event's own time when the payload carries one) in `timestamp`, and separately
+records `observedAt` — the instant this browser saw the row. Only `timestamp`
+sorts the feed; `observedAt` decides which copy of an already-known row wins and
+is never displayed. Before this change the sort key was the poll time, which is
+why rows jumped up and down after a slow or delayed scan. Consequences:
+
+- A row cannot move because a later poll re-read it — its event clock is fixed.
+- Rows with no published clock (`timestampPrecision: "date"` or `"none"`) sort to
+  the bottom instead of jumping to the top, and are labelled "Event time not
+  published" rather than showing a fetch time.
+- The list is only rebuilt when the **order** actually changes, so a poll that
+  adds nothing new never disturbs a scroll in progress.
+
+**Trackers show observed values, not retrieval notes.** A "Before review" score
+that was not observed when the page opened is shown as an em dash in its own row;
+there is no note about the page being opened late, and no raw payload dump
+("Official payload: …"). Raw `reviewDetails` is reduced to the three fields the
+UI uses (`reviewType`, `isOverturned`, `inProgress`) so operator-only fields
+cannot leak into a row.
+
+**The alert sound** is a synthesized ~3 s raindrop: eight soft sine drops, falling
+pitch, 25 ms fade-in, peak gain ≤ 0.06 so it stays comfortable over a season. It
+plays once for each *new* alert row (and once for a run-at-risk review). Two
+controls: an on/off toggle that persists in `localStorage` and is shared across
+pages, and a **Test sound** button that plays it once without changing the
+setting or creating an alert. Turning the sound on also plays it immediately —
+the gesture browsers require, and a quick audible self-test. The scoreboard has
+the same toggle and rings when a review appears on the slate.
+
+**Latency.** The Replay Feed is the latency-critical surface. It polls every 8 s
+while any game is live (30 s when the date has started/final games, 60 s before
+anything starts), and it waits out any HTTP 429 quiet period instead of probing.
+What this can and cannot do is written down honestly in
+[`docs/api-compliance.md`](docs/api-compliance.md#latency-what-is-achievable-and-what-is-not);
+in short: the client is as fast as the public StatsAPI is, and the tightest
+possible `fields` projection is used to keep each scan small.
+
+**Two independent systems.** The Replay Feed (alerts) and the Official Scoring
+Log (`scoring.html`) share the parser in `assets/js/reviews.js` but nothing else:
+separate storage keys, separate poll timers, separate page. The scoring log has
+no sound and no notifications, so a change there cannot disrupt an alert.
 
 ## Notes & etiquette
 
@@ -446,10 +500,14 @@ references; it is a validation check, not a deployment workflow.
   with a quiet period (the server's own `Retry-After` when it sends one, clamped
   to 1s–5min; otherwise 60 seconds), during which it issues no request at all, so
   it can never hammer a host that has asked it to slow down. The Replay Feed
-  scans live games' `fields`-projected feed (no boxscore/rosters) every 20s and
-  only re-renders when a review event actually changes; on a full 15-game slate
-  that is 15 requests per scan, plus one tiny status sweep every 5s on the
-  scoreboard. The optional live push is server-side (same-origin `EventSource`)
+  scans live games' `fields`-projected feed (no boxscore/rosters) every 8s
+  while a game is live, every 30s when the date has started/finished games but
+  nothing is live, and every 60s before any game has started — and it only
+  re-renders when the feed order actually changes, so a reader's scroll position
+  is never disturbed. On a full 15-game slate a live scan is 15 requests, plus
+  one tiny status sweep every 5s on the scoreboard. The Official Scoring Log
+  polls independently (15s live / 60s idle) so work on scoring can never disturb
+  the alert feed. The optional live push is server-side (same-origin `EventSource`)
   and adds no requests to MLB's API.
 - This is a **personal, non-commercial project** (no ads, no analytics, no data resale — see the
   request budget and the governing terms in [`docs/api-compliance.md`](docs/api-compliance.md)).

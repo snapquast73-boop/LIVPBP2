@@ -126,10 +126,22 @@ function mergeFeedLogPayloads(existing, incoming, dateStr) {
       entryMap.set(k, e);
       if (!orderList.includes(k)) orderList.push(k);
     } else if (typeof e.id === 'string' && !e.review && !prev.review) {
-      // Flat FeedLog entry shape: newest timestamp wins, preserving earlier fields as fallback.
-      const prevTs = String(prev.timestamp || '');
-      const nextTs = String(e.timestamp || '');
-      const mergedFlat = nextTs >= prevTs ? { ...prev, ...e } : { ...e, ...prev };
+      // Flat FeedLog entry shape. The surviving copy is the one observed most
+      // recently; `timestamp` is the EVENT clock and must never decide this —
+      // otherwise a later poll that resolves a review (same event time) would
+      // lose the updated ruling.
+      const prevSeen = Date.parse(prev.observedAt || '');
+      const nextSeen = Date.parse(e.observedAt || '');
+      let incomingWins;
+      if (Number.isFinite(prevSeen)) incomingWins = !Number.isFinite(nextSeen) || nextSeen >= prevSeen;
+      else if (Number.isFinite(nextSeen)) incomingWins = true;
+      else incomingWins = String(e.timestamp || '') >= String(prev.timestamp || '');
+      const mergedFlat = incomingWins ? { ...prev, ...e } : { ...e, ...prev };
+      // Never let a legacy nested entry's absent id (or a stale one) overwrite the
+      // key this row is stored under: the id IS the merge identity. (Before this
+      // guard a nested legacy row merged over a flat row produced `id: undefined`,
+      // which HTTP 500'd the whole POST.)
+      mergedFlat.id = k;
       entryMap.set(k, mergedFlat);
     } else {
       // Legacy nested { gamePk, review } shape: prefer most complete / latest seen
@@ -355,7 +367,9 @@ const server = http.createServer((req, res) => {
     }
     const log = readLogFromDisk(dateStr);
     if (log) {
-      sendJSON(res, 200, log);
+      // serverTime lets a client tell how old its copy is against this host's
+      // clock instead of guessing from a savedAt it may share.
+      sendJSON(res, 200, { ...log, serverTime: Date.now() });
     } else {
       // Return empty valid structure if not yet created on disk
       sendJSON(res, 200, {
@@ -392,6 +406,16 @@ const server = http.createServer((req, res) => {
           sendError(res, 400, 'Invalid payload: must be object with v: 1 and valid date (YYYY-MM-DD)');
           return;
         }
+        // Merge-only guard: a client never replaces the shared log with a
+        // shorter one. A tab that was asleep (or a backoff that skipped polls)
+        // posts an old, smaller snapshot; writing it verbatim would delete other
+        // sessions' rows. Extra rows are merged in, missing ones are never
+        // dropped.
+        const onDisk = readLogFromDisk(payload.date);
+        if (onDisk && Array.isArray(onDisk.entries) &&
+            Array.isArray(payload.entries) && payload.entries.length < onDisk.entries.length) {
+          payload.entries = onDisk.entries;
+        }
         const saved = writeLogToDisk(payload.date, payload);
         if (saved) {
           // Push the merged log to every open page for this date BEFORE the
@@ -409,6 +433,61 @@ const server = http.createServer((req, res) => {
           });
         } else {
           sendError(res, 500, 'Failed to save feed log to disk');
+        }
+      } catch (err) {
+        sendError(res, 400, `JSON parse error: ${err.message}`);
+      }
+    });
+    return;
+  }
+
+  // GET /api/scoring-log?date=YYYY-MM-DD — the separate Official Scoring log.
+  // Deliberately a different file prefix and endpoint from /api/feed-log so
+  // scoring work can never disturb the alert feed's storage.
+  if (pathname === '/api/scoring-log' && req.method === 'GET') {
+    const dateStr = reqUrl.searchParams.get('date');
+    if (!dateStr || !/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
+      sendError(res, 400, 'date query parameter in YYYY-MM-DD format is required');
+      return;
+    }
+    const log = readScoringLogFromDisk(dateStr);
+    if (log) {
+      sendJSON(res, 200, { ...log, serverTime: Date.now() });
+    } else {
+      sendJSON(res, 200, {
+        v: 1, kind: 'scoring-log', date: dateStr, savedAt: Date.now(),
+        serverTime: Date.now(), entries: [], snapshots: {},
+      });
+    }
+    return;
+  }
+
+  // POST /api/scoring-log — merge-only, id-keyed, like the feed log.
+  if (pathname === '/api/scoring-log' && req.method === 'POST') {
+    let body = '';
+    req.setEncoding('utf8');
+    req.on('data', (chunk) => {
+      body += chunk;
+      if (body.length > 50 * 1024 * 1024) {
+        res.writeHead(413, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'Payload too large' }));
+        req.destroy();
+      }
+    });
+    req.on('end', () => {
+      try {
+        const payload = JSON.parse(body);
+        if (!payload || typeof payload !== 'object' || payload.v !== 1 ||
+            payload.kind !== 'scoring-log' || !payload.date ||
+            !/^\d{4}-\d{2}-\d{2}$/.test(payload.date)) {
+          sendError(res, 400, 'Invalid payload: must be an object with v: 1, kind: "scoring-log" and a valid date');
+          return;
+        }
+        const saved = writeScoringLogToDisk(payload.date, payload);
+        if (saved) {
+          sendJSON(res, 200, { ok: true, date: payload.date, savedAt: saved.savedAt, entriesCount: saved.entries.length });
+        } else {
+          sendError(res, 500, 'Failed to save the scoring log to disk');
         }
       } catch (err) {
         sendError(res, 400, `JSON parse error: ${err.message}`);
@@ -479,6 +558,61 @@ const server = http.createServer((req, res) => {
     stream.pipe(res);
   });
 });
+
+function getScoringLogPath(dateStr) {
+  if (!dateStr || !/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return null;
+  return path.join(DATA_DIR, `scoring-log-${dateStr}.json`);
+}
+
+function readScoringLogFromDisk(dateStr) {
+  const filePath = getScoringLogPath(dateStr);
+  if (!filePath || !fs.existsSync(filePath)) return null;
+  try {
+    return JSON.parse(fs.readFileSync(filePath, 'utf8'));
+  } catch (err) {
+    console.warn(`[server] failed to read scoring log for ${dateStr}:`, err);
+    return null;
+  }
+}
+
+/**
+ * Merge an incoming scoring log into the one on disk, keyed by row id: rows are
+ * only ever added or refreshed, never deleted, so a refresh or a late POST can
+ * not lose a logged ruling. Writes atomically via a temp file.
+ */
+function writeScoringLogToDisk(dateStr, payload) {
+  const filePath = getScoringLogPath(dateStr);
+  if (!filePath) return false;
+  try {
+    const existing = readScoringLogFromDisk(dateStr);
+    const byId = {};
+    const add = (row) => {
+      if (!row || typeof row !== 'object' || typeof row.id !== 'string') return;
+      const prev = byId[row.id];
+      if (!prev) { byId[row.id] = row; return; }
+      const prevSeen = Date.parse(prev.observedAt || '') || 0;
+      const nextSeen = Date.parse(row.observedAt || '') || 0;
+      if (nextSeen >= prevSeen) byId[row.id] = row;
+    };
+    (existing && Array.isArray(existing.entries) ? existing.entries : []).forEach(add);
+    (Array.isArray(payload.entries) ? payload.entries : []).forEach(add);
+    const merged = {
+      v: 1,
+      kind: 'scoring-log',
+      date: dateStr,
+      savedAt: Date.now(),
+      entries: Object.keys(byId).map((k) => byId[k]),
+      snapshots: { ...(existing && existing.snapshots), ...(payload.snapshots || {}) },
+    };
+    const tempPath = `${filePath}.tmp.${Date.now()}`;
+    fs.writeFileSync(tempPath, JSON.stringify(merged, null, 2), 'utf8');
+    fs.renameSync(tempPath, filePath);
+    return merged;
+  } catch (err) {
+    console.error(`[server] failed to write scoring log for ${dateStr}:`, err);
+    return false;
+  }
+}
 
 server.listen(PORT, HOST, () => {
   console.log(`[MLB Live PBP Server] listening on http://${HOST}:${PORT}`);

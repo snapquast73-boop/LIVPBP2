@@ -953,11 +953,235 @@
       </table>
     </section>
 
-<footer class="site-footer">
+    <section class="panel" id="session-1088becd">
+      <h2>§15 · Replay-feed order, timestamps, latency, alert sound and the scoring log (session 1088becd, 2026-12-07)</h2>
+
+      <p class="muted">
+        <strong>Read this first — what could and could not be verified this session.</strong> The sandbox this
+        session ran in had network access to <code>github.com</code> and <code>registry.npmjs.org</code> only.
+        Every request to <code>statsapi.mlb.com</code> and <code>www.mlb.com</code> failed at the TLS layer, so
+        <strong>no StatsAPI payload was re-fetched and nothing below is claimed as freshly re-verified against a
+        live response</strong>. What sustained these changes instead: the recorded fixtures in
+        <code>tools/fixtures/</code> (shaped from the responses verified on 2026-11-20, provenance in
+        <a href="docs/verification-report.md">docs/verification-report.md</a>), the deterministic suites, and
+        reading the payload shapes already pinned in the repository. Each row below says exactly which of those
+        applies. Where a value could only come from a live endpoint, it is left blank and marked unverified.
+      </p>
+
+      <div class="panel-title">15a · Reported problems and what changed</div>
+      <div class="scroll-x">
+        <table class="linescore-table">
+          <thead>
+            <tr><th>Reported problem</th><th>Cause found</th><th>Change made</th><th>How it was checked</th><th>Source</th></tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Rows "jump all over" the Replay Feed; order keeps changing.</td>
+              <td>Sorting used <code>timestamp</code>, but for a review that value is the play's clock while a
+              detected scoring change was stamped with <code>new Date().toISOString()</code> — the poll time. A
+              row's rank therefore depended on when it was fetched.</td>
+              <td>One shared comparator (<code>FeedLog.compareEntries</code>) used by the feed, the scoreboard and
+              the scoring log. Order is the event clock, newest first; ties break on the row id, which is stable.
+              A second copy of the same event can no longer move it.</td>
+              <td>New regression checks: "order is by event time … ignores the retrieval time", "order is stable
+              across repeated polls", "a row with no event clock sorts last" —
+              <code>tools/reviews-feed-test.mjs</code> (10 checks).</td>
+              <td>— (a code defect in this repository, not an official-spec question)</td>
+            </tr>
+            <tr>
+              <td>The whole feed re-rendered on every poll (the visible "jumping").</td>
+              <td><code>renderFeed()</code> rebuilt <code>innerHTML</code> on every scan, destroying scroll
+              position and any open selection.</td>
+              <td>The list is rebuilt only when the <em>order</em> of row ids changes
+              (<code>FeedLog.orderChanged</code>); a poll that adds nothing leaves the DOM untouched.</td>
+              <td>New render check "replay feed keeps a stable order when a poll adds nothing new"
+              (<code>tools/page-render-test.mjs</code>, 11 pages / 0 failed).</td>
+              <td>—</td>
+            </tr>
+            <tr>
+              <td>"Can we get the timestamp of the event, not when the info was retrieved?"</td>
+              <td>Review rows used <code>about.endTime || about.startTime</code> (event clock — correct) but
+              scoring-change rows used the retrieval time, and neither was displayed.</td>
+              <td>Every row now carries <code>timestamp</code> (event clock),
+              <code>timestampPrecision</code> (<code>second</code> / <code>date</code> / <code>none</code>) and a
+              separate <code>observedAt</code> that is never shown. The row header displays the event time; when
+              the payload publishes none it says "Event time not published" instead of substituting a fetch
+              time.</td>
+              <td><code>review-test</code> check "review rows carry the event clock, not the retrieval time" and
+              "a detected change is stamped with the play clock, never the poll clock".</td>
+              <td>Payload field <code>about.endTime</code> — shape recorded at
+              <a href="https://statsapi.mlb.com/api/v1.1/game/824027/feed/live?fields=liveData,plays,allPlays,about,atBatIndex,inning,halfInning,startTime,endTime" target="_blank" rel="noopener">feed/live (about: startTime/endTime)</a>.
+              <em>Not re-fetched this session (no network) — verify manually.</em></td>
+            </tr>
+            <tr>
+              <td>"Do not need in the tracker: <em>Before-review score was not observed for 823088:66:p:MC (page
+              opened after the ruling)</em>."</td>
+              <td>The parser attaches prose retrieval notes to rows; they are about this page, not about the
+              game.</td>
+              <td>No review row carries a retrieval note any more. An unobserved "Before review" value renders as
+              an em dash in its own labelled row. The "not observed" phrasing was also removed from the
+              pending-ruling row note.</td>
+              <td><code>review-test</code> check "rows carry no raw reviewDetails payload"; render check asserts
+              the feed text contains no "was not observed" / "before the ruling".</td>
+              <td>—</td>
+            </tr>
+            <tr>
+              <td>"Technical bloat: <em>Official payload: reviewType MC · inProgress false · isOverturned false ·
+              challengeTeamId 140</em> — does not need to be in the final product."</td>
+              <td>Rows kept the raw <code>reviewDetails</code> object, so any extra field (including the
+              undocumented <code>challengeTeamId</code>) could reach the UI.</td>
+              <td>Raw <code>reviewDetails</code> is no longer stored on a row. It is reduced to the three fields
+              the UI actually uses (<code>reviewType</code>, <code>isOverturned</code>, <code>inProgress</code>)
+              in <code>reviewSummary</code>. <code>challengeTeamId</code> remains neither requested nor shown
+              (unchanged from §10). Review codes are shown with their official meaning, e.g.
+              "reviewType MC (Manager challenge: …)" from the status registry, instead of a bare code.</td>
+              <td><code>review-test</code> check asserts the summary has exactly those three keys and no
+              <code>challengeTeamId</code>.</td>
+              <td><a href="https://statsapi.mlb.com/api/v1/gameStatus" target="_blank" rel="noopener">GET /api/v1/gameStatus</a>
+              (official code → detailedState mapping). <em>Not re-fetched this session; the mapping used is the
+              one already cached in <code>tools/fixtures/game-status.json</code>.</em></td>
+            </tr>
+            <tr>
+              <td>"Make sure we receive the fastest feed / lowest latency for in-game PBP updates."</td>
+              <td>Live slate polled every 20 s; the cadence never adapted and a 429 quiet period was only
+              reported after the fact.</td>
+              <td>Adaptive cadence: 8 s while any game is live, 30 s when the date has started/final games but
+              nothing is live, 60 s before first pitch; any 429 quiet period is waited out instead of probed. The
+              status line now states the next poll interval. The limits — no push endpoint exists, and sub-second
+              polling conflicts with the terms this project honours — are documented rather than glossed over.</td>
+              <td>Code path review plus the existing 429 handling in <code>assets/js/api.js</code>; documented in
+              <a href="docs/api-compliance.md#latency-what-is-achievable-and-what-is-not">docs/api-compliance.md</a>.</td>
+              <td>— (an honest limits statement; no official latency figure is published by MLB, so none is
+              claimed here)</td>
+            </tr>
+            <tr>
+              <td>"Pleasant ~3 s raindrop alert sound, toggleable so it can be tested."</td>
+              <td>Previous cue was a 1.2 s three-drop chime; the only control was on/off, so hearing it required
+              generating a real alert.</td>
+              <td>Eight-drop ~3 s raindrop (sine, falling pitch, 25 ms fade-in, peak gain ≤ 0.06), with an on/off
+              toggle that persists and a separate <strong>Test sound</strong> button that plays it once without
+              changing the setting or creating an alert. Turning the sound on also plays it immediately. The
+              scoreboard has the same toggle and rings when a review appears.</td>
+              <td>Render check "replay feed … a working sound test" clicks the Test button;
+              <code>page-render-test</code> reports 0 page errors. (Audio output itself cannot be asserted in
+              jsdom — it is scheduled WebAudio, verified by code review and by the click path.)</td>
+              <td>— (presentation only)</td>
+            </tr>
+            <tr>
+              <td>"Official scoring pending / scoring changes must be logged separately and survive a refresh."</td>
+              <td>Both were rows inside the alert feed's log, so scoring work and alert work shared one storage
+              key and one render path.</td>
+              <td>New page <a href="scoring.html">scoring.html</a> backed by <code>assets/js/scoring-log.js</code>:
+              its own storage key (<code>livpbp_scoring_log_&lt;date&gt;</code>, 14 dates, 1,000 rows), its own
+              poll timer, its own table. No sound, no notifications, no writes to the alert log. Rows survive a
+              refresh; with the optional server they are also POSTed to <code>/api/scoring-log</code> and merged
+              by id.</td>
+              <td>New suite <code>tools/scoring-log-test.mjs</code> (10 checks) including "persist across a
+              refresh" and "never touches the alert feed keys"; render check for the page; 4 new server contract
+              checks (<code>tools/server-test.mjs</code>, 10 checks).</td>
+              <td>Event types
+              <a href="https://statsapi.mlb.com/api/v1/eventTypes" target="_blank" rel="noopener">GET /api/v1/eventTypes</a>
+              (<code>os_ruling_pending_primary</code> / <code>os_ruling_pending_prior</code>).
+              <em>Not re-fetched this session.</em></td>
+            </tr>
+            <tr>
+              <td>Optional server: a stale tab could erase shared rows; a flat row merged over a retired nested
+              row lost its id and returned HTTP 500.</td>
+              <td><code>POST /api/feed-log</code> wrote the incoming snapshot as-is, and the legacy-branch merge
+              let an absent <code>id</code> overwrite the row's key.</td>
+              <td>Merge-only guard (a smaller incoming log can never delete rows on disk); the merge key is always
+              forced back onto the row; the surviving copy is chosen by <code>observedAt</code>, not by the event
+              clock. New <code>/api/scoring-log</code> GET/POST endpoints use the same rules.</td>
+              <td>Server checks: "a shrunk feed-log POST cannot erase rows already on disk", "POST
+              /api/scoring-log is id-keyed and merge-only", plus the pre-existing repeated-POST check —
+              <code>tools/server-test.mjs</code>, 10/10.</td>
+              <td>—</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="panel-title">15b · Changed labels reviewable by a human</div>
+      <ul>
+        <li>
+          <strong>"Call Stands / Confirmed" → "Call on field stands".</strong> <code>isOverturned:false</code>
+          tells us the call was not overturned; it does not tell us whether MLB <em>confirmed</em> it or simply
+          let it stand, and those are different official outcomes. The two were merged into one label, which
+          overstates what the payload says. Until an official field distinguishes them, the neutral label is
+          used. <em>Unverified:</em> whether any StatsAPI field exposes "confirmed" vs "stands"; none was found in
+          the projections already recorded, and this session could not reach an official source to read the
+          distinction. No link is given here because none was read — an invented URL would be worse than a blank.
+          <strong>Manual check requested:</strong> the replay-review explanation MLB publishes, and whether the
+          feed ever distinguishes the two outcomes.
+        </li>
+        <li>
+          <strong>Scoring edits with no reclassification are now published.</strong> Previously the code called
+          a description/RBI/score change with no change to the classification an "irregularity" and never showed
+          it as a change. That under-reports a real official-scorer edit (e.g. an RBI credited later). It is now
+          a scoring row labelled "Official Scoring Edit" with a content-hashed id, so the same edit re-observed
+          maps to the same row and can never re-alert or re-order. <em>Open for review:</em> whether MLB would
+          call this a "scoring change" at all — its own
+          <a href="https://www.mlb.com/official-information/scoring-changes" target="_blank" rel="noopener">scoring-changes page</a>
+          is the authority and could not be read from this sandbox.
+        </li>
+      </ul>
+
+      <div class="panel-title">15c · Not verified this session (no network to official sources)</div>
+      <div class="scroll-x">
+        <table class="linescore-table">
+          <thead><tr><th>Item</th><th>Status</th><th>Why</th><th>How to check</th></tr></thead>
+          <tbody>
+            <tr>
+              <td>That <code>about.endTime</code> is populated for every play in a live game.</td>
+              <td class="unverified">Unverified</td>
+              <td>Fixture data shows it on all three plays of game 824027; a live slate was not readable.</td>
+              <td><a href="https://statsapi.mlb.com/api/v1.1/game/824027/feed/live?fields=liveData,plays,allPlays,about,atBatIndex,startTime,endTime" target="_blank" rel="noopener">feed/live (about times)</a> — look for plays with no <code>endTime</code>; the UI will show "Event time not published" for those.</td>
+            </tr>
+            <tr>
+              <td>That a pitch-level event carries its own <code>startTime</code>/<code>endTime</code>.</td>
+              <td class="unverified">Unverified</td>
+              <td>If it does not, pitch-scoped rows fall back to their play's clock — the code handles both, but which one MLB actually sends was not checked here.</td>
+              <td><a href="https://statsapi.mlb.com/api/v1.1/game/825078/feed/live?fields=liveData,plays,allPlays,atBatIndex,playEvents,index,startTime,endTime,pitchNumber" target="_blank" rel="noopener">feed/live (playEvents times), game 825078</a></td>
+            </tr>
+            <tr>
+              <td>The 8 s live cadence does not trigger rate limiting.</td>
+              <td class="unverified">Unverified</td>
+              <td>MLB publishes no rate limit for the StatsAPI (already noted in §2 and <code>docs/api-compliance.md</code>), so the only way to know is to observe it. The 429 handler makes the failure mode safe (the page slows down and says so) but cannot prove a threshold.</td>
+              <td>Watch the status line during a full slate; a quiet period shows "API asked us to slow down (Ns)".</td>
+            </tr>
+            <tr>
+              <td>Game <code>823088</code> (the game quoted in the report) and its row <code>66:p:MC</code>.</td>
+              <td class="unverified">Unverified — left out</td>
+              <td>This session could not fetch that game, and no fixture for it exists in the repository, so the specific row was not reconstructed or guessed. The <em>behaviour</em> it exposed (retrieval notes in trackers) was fixed and is covered by tests that do not depend on that game.</td>
+              <td><a href="https://statsapi.mlb.com/api/v1.1/game/823088/feed/live" target="_blank" rel="noopener">feed/live (823088)</a></td>
+            </tr>
+            <tr>
+              <td>Effectiveness of the new alert sound for all-day listening.</td>
+              <td class="unverified">Unverified — human judgement</td>
+              <td>Subjective; no automated check can answer "is this pleasant to hear for a season".</td>
+              <td>Open <a href="reviews.html">the Replay Feed</a> and press <strong>Test sound</strong>.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="panel-title">15d · Checks run on this tree</div>
+      <p class="muted small">
+        <code>npm test</code>: review-test 20 · hit-model-test 23 · reviews-feed-test 10 · scoring-log-test 10 ·
+        feed-fields-test 9 · page-render-test 11 pages / 0 failed · empty-state-test 3 · link-check clean.
+        <code>npm run test:server</code>: server-test 10/10 (starts the real server on a random port).
+        <code>python3 tools/check-local-links.py</code>: every local href/src exists.
+        <code>node --check</code> clean on every script and on <code>server.mjs</code>. All checks are
+        network-free.
+      </p>
+    </section>
+
+    <footer class="site-footer">
       <p>
         Unofficial fan project. Not affiliated with MLB or MLB Advanced Media.
         · <a href="index.html">Scoreboard</a>
         · <a href="reviews.html">Replay Feed</a>
+        · <a href="scoring.html">Scoring Log</a>
         · <a href="docs/verification-report.md">Verification report</a>
         · <a href="https://github.com/snapquast73-boop/LIVPBP2/blob/main/COORDINATION.md">Coordination board</a>
       </p>

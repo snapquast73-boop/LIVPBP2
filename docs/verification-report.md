@@ -166,6 +166,30 @@ and
 | StatsAPI CORS from the Pages origin | Rendered page `https://snapquast73-boop.github.io/LIVPBP2/` displayed live data it could only have obtained cross-origin | verified indirectly | browser-side `fetch` works | [official StatsAPI](https://statsapi.mlb.com/api/v1/schedule?sportId=1&date=2026-06-01) |
 | `server.mjs` persistence + SSE | Cannot run on GitHub Pages (static hosting) | — | the site works without it: `localStorage` is the primary store, and the server bridge fails open | [project repository](https://github.com/snapquast73-boop/LIVPBP2) |
 
+## 7b. Session 1088becd — replay-feed order, event clocks, scoring log (2026-12-07)
+
+**Network limitation, stated up front.** This session's sandbox had outbound access to
+`github.com` and `registry.npmjs.org` only; `statsapi.mlb.com` and `www.mlb.com` both failed at
+the TLS handshake (`SSL_ERROR_SYSCALL`). **No live response was fetched and no value below is
+claimed as newly verified.** Everything rests on the fixtures recorded from the 2026-11-20
+verification and on reading code. Unverifiable items are listed in `flagged.html` §15c.
+
+What was changed, and the local evidence for each:
+
+| Change | Evidence | Live source (recorded earlier, not re-fetched) |
+| --- | --- | --- |
+| Feed order is the event clock (`about.endTime`), never the poll time | `tools/reviews-feed-test.mjs` — "order is by event time … ignores the retrieval time" | `…/feed/live?fields=…,about,startTime,endTime` |
+| Rows always carry `timestamp` (event), `observedAt` (retrieval), `timestampPrecision` | `tools/review-test.mjs` — "review rows carry the event clock, not the retrieval time" | as above |
+| No raw `reviewDetails` / retrieval notes on a row | `tools/review-test.mjs` — "rows carry no raw reviewDetails payload" | `…/feed/live?fields=…,reviewDetails,reviewType,isOverturned,inProgress` |
+| Scoring edits with no reclassification are published once, with a content-hashed id | `tools/review-test.mjs` — "scoring changes need an observable reclassification" (same id on re-observation) | — |
+| Scoring log is separate storage, refresh-proof, alert-free | `tools/scoring-log-test.mjs` (10 checks), `tools/page-render-test.mjs` | `GET /api/v1/eventTypes` |
+| Server: merge-only guard + scoring-log endpoints + id-keyed merge | `tools/server-test.mjs` (10 checks) | — |
+| Adaptive cadence 8 s live / 30 s warm / 60 s idle, 429-aware | code review; `docs/api-compliance.md` | — |
+
+Corrections to earlier records this session made: `flagged.html` §15b renames the non-overturn
+label from "Call Stands / Confirmed" to "Call on field stands", because `isOverturned:false` does
+not distinguish "confirmed" from "stands".
+
 ## 8. What the deterministic tests assert
 
 All tests are network-free and run in CI or locally:

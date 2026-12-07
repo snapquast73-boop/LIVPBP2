@@ -294,6 +294,65 @@ await run('game page auto-refreshes on its poll clock', async () => {
   page.win.close();
 });
 
+await run('replay feed shows event time, quiet trackers and a working sound test', async () => {
+  const page = await renderPage('reviews.html', {
+    query: '?date=2026-06-01',
+    until: (win) => () => (win.document.getElementById('feed-list').textContent || '').includes('@'),
+  });
+  const doc = page.win.document;
+  const feedText = doc.getElementById('feed-list').textContent;
+  // Event clock, not retrieval time.
+  assert.match(feedText, /event time/, 'each row states the event time');
+  // No operator/technical bloat in the trackers.
+  assert.doesNotMatch(feedText, /Official payload/);
+  assert.doesNotMatch(feedText, /was not observed/);
+  assert.doesNotMatch(feedText, /before the ruling/);
+  // The alert sound must be testable whether it is on or off.
+  const testBtn = doc.getElementById('sound-test-btn');
+  assert.ok(testBtn, 'a Test sound button exists');
+  assert.match(testBtn.textContent, /Test sound/);
+  assert.equal(typeof page.win.ReplayFeed.chime, 'function');
+  testBtn.dispatchEvent(new page.win.Event('click', { bubbles: true }));
+  assert.deepEqual(page.errors.filter((e) => !/feed-log|static hosting/i.test(e)), []);
+  page.win.close();
+});
+
+await run('replay feed keeps a stable order when a poll adds nothing new', async () => {
+  const page = await renderPage('reviews.html', {
+    query: '?date=2026-06-01',
+    until: (win) => () => (win.document.getElementById('feed-list').textContent || '').includes('@'),
+  });
+  const doc = page.win.document;
+  const idsBefore = Array.from(doc.querySelectorAll('#feed-list article.feed-card'))
+    .map((el) => el.textContent.slice(0, 60));
+  const refresh = doc.getElementById('refresh-btn');
+  refresh.dispatchEvent(new page.win.Event('click', { bubbles: true }));
+  await new Promise((resolve) => setTimeout(resolve, 250));
+  const idsAfter = Array.from(doc.querySelectorAll('#feed-list article.feed-card'))
+    .map((el) => el.textContent.slice(0, 60));
+  assert.equal(JSON.stringify(idsBefore), JSON.stringify(idsAfter),
+    'an unchanged poll must not re-order (or rebuild) the feed');
+  page.win.close();
+});
+
+await run('scoring log page renders its table and persists rows across a refresh', async () => {
+  const page = await renderPage('scoring.html', {
+    query: '?date=2026-06-01',
+    until: (win) => () => (win.document.getElementById('scoring-status').textContent || '')
+      .includes('Scanned'),
+  });
+  const doc = page.win.document;
+  assert.match(doc.querySelector('.scoring-head').textContent, /official-scorer ruling pending/i);
+  assert.ok(doc.getElementById('scoring-count'), 'row counter present');
+  // Its storage is its own: writing it must not touch the alert feed's log.
+  let keys = [];
+  const ls = page.win.localStorage;
+  for (let i = 0; i < ls.length; i += 1) keys.push(ls.key(i));
+  assert.equal(keys.some((k) => k.indexOf('livpbp_scoring_log_') === 0), true,
+    'the scoring log keeps its own storage key');
+  page.win.close();
+});
+
 openWindows.forEach((win) => { try { win.close(); } catch (err) { /* ignore */ } });
 console.log('\npage-render-test: ' + passed + ' pages checked, ' + failures.length + ' failed');
 process.exit(failures.length ? 1 : 0);

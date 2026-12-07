@@ -24,11 +24,15 @@
   var scoringChanges = {};
   var latestRequest = 0;
   var latestSweep = 0;
+  var lastReviewIds = {};   // reviews already announced on this page
+  var soundOn = localStorage.getItem('livpbp_sound') === '1';
+  var audioCtx = null;
 
   function init() {
     var params = new URLSearchParams(window.location.search);
     if (params.get('date')) currentDate = params.get('date');
     syncDateUI();
+    bindSoundControl();
     loadScoringChanges();
     loadRegistry();
     loadSchedule().then(function () { restartTimers(); });
@@ -39,6 +43,83 @@
   }
 
   /** The official status registry drives review reasons and boundary labels. */
+  /* ------------------------------------------------------- alert sound */
+
+  /**
+   * The same gentle ~3 s raindrop as the Replay Feed (see reviews-feed.js), kept
+   * compact here so the scoreboard can announce a review that starts between
+   * polls without depending on the other module. It shares the `livpbp_sound`
+   * preference, so switching the sound off on either page switches it off on
+   * both.
+   */
+  var RAINDROP_DROPS = [0, 0.22, 0.52, 0.78, 1.18, 1.62, 2.05];
+
+  function playRaindrop() {
+    if (!soundOn) return;
+    try {
+      var Ctx = window.AudioContext || window.webkitAudioContext;
+      if (!Ctx) return;
+      if (!audioCtx) audioCtx = new Ctx();
+      if (audioCtx.state === 'suspended') audioCtx.resume();
+      var ctx = audioCtx;
+      var start = ctx.currentTime + 0.02;
+      RAINDROP_DROPS.forEach(function (offset, i) {
+        [[1, 0.055], [2, 0.012]].forEach(function (partial) {
+          var osc = ctx.createOscillator();
+          var gain = ctx.createGain();
+          var t0 = start + offset;
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime((1180 - i * 40) * partial[0], t0);
+          osc.frequency.exponentialRampToValueAtTime((640 - i * 18) * partial[0], t0 + 0.36);
+          gain.gain.setValueAtTime(0.0001, t0);
+          gain.gain.exponentialRampToValueAtTime(partial[1], t0 + 0.025);
+          gain.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.38);
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start(t0);
+          osc.stop(t0 + 0.4);
+        });
+      });
+    } catch (err) {
+      console.warn('Scoreboard: alert sound unavailable', err);
+    }
+  }
+
+  function bindSoundControl() {
+    var btn = document.getElementById('sound-toggle-btn');
+    function paint() {
+      if (!btn) return;
+      btn.textContent = soundOn ? '🔔 Alert sound On' : '🔕 Alert sound Off';
+      btn.setAttribute('aria-pressed', soundOn ? 'true' : 'false');
+    }
+    paint();
+    if (!btn) return;
+    btn.addEventListener('click', function () {
+      soundOn = !soundOn;
+      localStorage.setItem('livpbp_sound', soundOn ? '1' : '0');
+      paint();
+      if (soundOn) playRaindrop(); // unlock the audio context on this gesture
+    });
+  }
+
+  /**
+   * Ring once when a review appears on the slate. Keyed by game + status, so a
+   * review already on screen when the page opened is not announced, and a plain
+   * re-render of the same review stays silent.
+   */
+  function announceNewReviews() {
+    var fresh = false;
+    games.forEach(function (g) {
+      var st = g.status || {};
+      if (!Reviews.isReviewStatus(st.statusCode)) return;
+      var key = String(g.gamePk) + ':' + st.statusCode;
+      if (lastReviewIds[key]) return;
+      lastReviewIds[key] = true;
+      fresh = true;
+    });
+    if (fresh) playRaindrop();
+  }
+
   function loadRegistry() {
     MLBAPI.getGameStatusRegistry()
       .then(function (rows) { Reviews.buildStatusMap(rows); })
@@ -104,6 +185,7 @@
         var dates = data.dates || [];
         games = dates.length ? (dates[0].games || []) : [];
         indexReviews();
+        announceNewReviews();
         renderBanner();
         renderTabs();
         renderGames();
@@ -364,6 +446,12 @@
     if (picker && picker.value) goToDate(picker.value);
   }
 
-  global.Scoreboard = { prevDay: prevDay, nextDay: nextDay, today: today, pickDate: pickDate };
+  global.Scoreboard = {
+    prevDay: prevDay,
+    nextDay: nextDay,
+    today: today,
+    pickDate: pickDate,
+    playRaindrop: playRaindrop,
+  };
   document.addEventListener('DOMContentLoaded', init);
 })(window);

@@ -43,20 +43,75 @@ check('normalize drops malformed rows and sorts newest first', () => {
   assert.equal(log.v, 1);
 });
 
-check('merge is idempotent and keeps the newest copy of a row', () => {
+check('merge is idempotent and keeps the most recently observed copy of a row', () => {
+  // Identity is the row id; the surviving copy is the one observed last. The
+  // event clock (timestamp) only decides display order, never which copy wins —
+  // otherwise a later poll of the same event would lose its updated ruling.
   const a = FeedLog.normalize({
     v: 1, date: '2026-06-01',
-    entries: [row('x', '2026-06-01T10:00:00Z', { outcome: 'Under Review' })],
+    entries: [row('x', '2026-06-01T10:00:00Z', {
+      outcome: 'Under Review', observedAt: '2026-06-01T10:00:20Z',
+    })],
   }, '2026-06-01');
   const b = FeedLog.normalize({
     v: 1, date: '2026-06-01',
-    entries: [row('x', '2026-06-01T10:05:00Z', { outcome: 'Overturned' })],
+    entries: [row('x', '2026-06-01T10:00:00Z', {
+      outcome: 'Overturned', observedAt: '2026-06-01T10:01:40Z',
+    })],
   }, '2026-06-01');
   const merged = FeedLog.mergeLogs(a, b);
   assert.equal(merged.entries.length, 1);
   assert.equal(merged.entries[0].outcome, 'Overturned');
+  assert.equal(merged.entries[0].timestamp, '2026-06-01T10:00:00Z',
+    'the event clock is unchanged by a later observation');
   const again = FeedLog.mergeLogs(merged, merged);
   assert.equal(again.entries.length, 1);
+});
+
+check('order is by event time, newest first, and ignores the retrieval time', () => {
+  // The bug report: rows hopped around the feed because order followed when the
+  // browser fetched them. A row retrieved LAST but occurring EARLIER must stay
+  // below an earlier-retrieved row whose event happened later.
+  const log = FeedLog.normalize({
+    v: 1, date: '2026-06-01',
+    entries: [
+      row('late-event-early-fetch', '2026-06-01T12:00:00Z', { observedAt: '2026-06-01T12:00:05Z' }),
+      row('early-event-late-fetch', '2026-06-01T09:00:00Z', { observedAt: '2026-06-01T23:59:00Z' }),
+      row('mid', '2026-06-01T10:30:00Z', { observedAt: '2026-06-01T10:31:00Z' }),
+    ],
+  }, '2026-06-01');
+  assert.equal(JSON.stringify(log.entries.map((e) => e.id)),
+    JSON.stringify(['late-event-early-fetch', 'mid', 'early-event-late-fetch']));
+});
+
+check('the order is stable across repeated polls that add nothing new', () => {
+  const entries = [
+    row('b', '2026-06-01T10:00:00Z'), row('a', '2026-06-01T11:00:00Z'), row('c', '2026-06-01T09:00:00Z'),
+  ];
+  const first = FeedLog.normalize({ v: 1, date: '2026-06-01', entries }, '2026-06-01');
+  const shuffled = [entries[1], entries[2], entries[0]];
+  const second = FeedLog.normalize({ v: 1, date: '2026-06-01', entries: shuffled }, '2026-06-01');
+  assert.equal(JSON.stringify(first.entries.map((e) => e.id)),
+    JSON.stringify(second.entries.map((e) => e.id)),
+    'the same set of rows always sorts to the same order');
+});
+
+check('a row with no event clock sorts last, never to the top', () => {
+  const log = FeedLog.normalize({
+    v: 1, date: '2026-06-01',
+    entries: [row('undated', '', { observedAt: '2026-06-01T23:00:00Z' }),
+      row('dated', '2026-06-01T08:00:00Z')],
+  }, '2026-06-01');
+  assert.equal(JSON.stringify(log.entries.map((e) => e.id)), JSON.stringify(['dated', 'undated']));
+});
+
+check('orderChanged only reports a change when the order itself changed', () => {
+  const rows = [row('one', '2026-06-01T10:00:00Z'), row('two', '2026-06-01T09:00:00Z')];
+  assert.equal(FeedLog.orderChanged(['one', 'two'], rows), false,
+    'an unchanged order must not re-render (this is what stops the feed jumping)');
+  assert.equal(FeedLog.orderChanged(['two', 'one'], rows), true);
+  assert.equal(FeedLog.orderChanged(['one'], rows), true);
+  assert.equal(FeedLog.orderChanged([], rows), true);
 });
 
 check('a date log round-trips through localStorage', () => {

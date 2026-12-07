@@ -41,7 +41,8 @@ all is an open question that this code cannot answer. It is listed on
 | `index.html` scoreboard | full hydrated schedule every **20 s** while any game is live, every **60 s** otherwise (`LIVE_POLL_MS`, `IDLE_POLL_MS` in `assets/js/scoreboard.js`) | 1 |
 | `index.html` status sweep | lean `fields`-projected schedule every **5 s** while live (`STATUS_SWEEP_MS`) | 1 |
 | `game.html` live game | full feed every **3 s** (`LIVE_POLL_MS` in `assets/js/game.js`); **30 s** for preview/final games | 1 |
-| `reviews.html` Replay Feed | one schedule + one `fields`-projected feed per non-Preview game, every **20 s** while live, **60 s** otherwise | 1 + N |
+| `reviews.html` Replay Feed | one schedule + one `fields`-projected feed per non-Preview game, every **8 s** while live, **30 s** when the date has started/final games, **60 s** before anything starts | 1 + N |
+| `scoring.html` Official Scoring Log | the same shape, on its **own** timer: every **15 s** while live, **60 s** otherwise (kept independent so scoring work cannot disturb alerts) | 1 + N |
 | Player stats (hit forecast) | only when a live at-bat card or the Props tab is on screen; responses cached 10 min in memory | 3 per batter/pitcher pair |
 
 Additional guards:
@@ -59,6 +60,52 @@ Additional guards:
   `statsapi.mlb.com` directly; the optional `server.mjs` only stores this app's
   own feed log (it never touches MLB's API).
 - **Images** are loaded lazily (`loading="lazy"`) and hidden on error.
+
+## Latency: what is achievable and what is not
+
+The Replay Feed is built to be as fast as the public feed allows, and this
+section says plainly where the limits are instead of promising pace it cannot
+guarantee.
+
+**What the client does for latency**
+
+- Polls every **8 s** while any game is live, instead of 20 s.
+- Requests only the leaves the UI renders (`fields=` projection, no boxscore, no
+  rosters, no player blobs), so a scan of a full slate stays small.
+- `preconnect` to `statsapi.mlb.com` while the stylesheet is still parsing, so
+  the first poll does not pay DNS + TCP + TLS setup.
+- `cache: 'no-store'` on every request, so no intermediary (and no browser cache)
+  can answer a poll with a stale body.
+- One shared scan drives all N games in parallel, and an in-flight scan is never
+  duplicated; a scan finishing after the date changed is discarded.
+- The optional server pushes accepted writes over SSE, so a second browser sees
+  another session's row immediately instead of at its next poll.
+
+**What no client can do (published, not hidden)**
+
+- **There is no push/subscription endpoint for play-by-play.** The StatsAPI is a
+  poll-only JSON API; MLB publishes no webhook, WebSocket or streaming feed for
+  play-by-play or review decisions. The floor for "how fast can this alert" is
+  therefore the poll interval plus the host's own publish delay — MLB does not
+  publish that delay, and this project does not claim a number for it.
+- **Sub-second polling is not compatible with the terms this app honours.** The
+  API notice permits "individual, non-commercial, non-bulk use" and asks clients
+  to be economical; a 1 s poll across a 15-game slate is 16 requests (15 games +
+  1 schedule) × 3,600 ≈ 57,600 requests an hour per open tab, and is exactly the
+  pattern that gets a host to rate-limit or block an address. The 429 handler
+  would then slow the page further, not speed it up. (For comparison, the 8 s
+  live cadence this app uses is 16 × 450 = 7,200 requests an hour.)
+- **A review that starts and finishes between two polls can be missed as an
+  alert.** Its record is still in the play data on the next scan (and on the
+  game page), so nothing is lost — but the ring can be late by up to one poll.
+- **"Official scoring pending" is only observable as the payload's own event
+  types** (`os_ruling_pending_primary` / `os_ruling_pending_prior`). A change the
+  official scorer makes with no pending marker is only detectable by diffing
+  consecutive polls, so its detection latency is one poll plus the publish delay.
+
+If a genuinely push-based official feed becomes available, it would replace the
+poll loop in `assets/js/reviews-feed.js` without touching the scoring log, which
+polls independently.
 
 ## What this app does not do
 

@@ -32,6 +32,7 @@ jobs:
           node tools/review-test.mjs
           node tools/hit-model-test.mjs
           node tools/reviews-feed-test.mjs
+          node tools/scoring-log-test.mjs
           node tools/feed-fields-test.mjs
           node tools/page-render-test.mjs
           node tools/link-check.mjs

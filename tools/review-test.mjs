@@ -183,12 +183,34 @@ check('scoring changes need an observable reclassification', () => {
   assert.equal(diff.changes[0].to.eventType, 'error');
   assert.equal(diff.irregularities.length, 0);
 
+  // An edit with no reclassification is an official-scorer edit too (an RBI
+  // credited later, a description rewritten). It is published as a scoring row
+  // with a content-hashed id, so it can never be re-alerted or re-ordered.
   const softEdit = JSON.parse(JSON.stringify(feed));
   softEdit.liveData.plays.allPlays[1].result.description += ' (RBI credited)';
   const softDiff = Reviews.diffSnapshots(snap1, Reviews.snapshotPlays(softEdit));
-  assert.equal(softDiff.changes.length, 0);
-  assert.equal(softDiff.irregularities.length, 1);
-  assert.equal(softDiff.irregularities[0].category, 'irregularity');
+  assert.equal(softDiff.changes.length, 1, 'a description edit is published once');
+  assert.equal(softDiff.changes[0].category, 'scoring_change');
+  assert.equal(softDiff.changes[0].fieldChanged, 'description');
+  assert.match(softDiff.changes[0].id, /:edit:/);
+  assert.equal(softDiff.irregularities.length, 0);
+
+  // Re-observing the identical edit yields the identical id: merged, not new.
+  const again = Reviews.diffSnapshots(snap1, Reviews.snapshotPlays(softEdit));
+  assert.equal(again.changes[0].id, softDiff.changes[0].id,
+    'the same edit must keep its id so it is never re-alerted');
+});
+
+check('a detected change is stamped with the play clock, never the poll clock', () => {
+  const snap1 = Reviews.snapshotPlays(feed);
+  const edited = JSON.parse(JSON.stringify(feed));
+  edited.liveData.plays.allPlays[1].result.eventType = 'error';
+  edited.liveData.plays.allPlays[1].result.event = 'Error';
+  edited.liveData.plays.allPlays[1].result.isOut = false;
+  const diff = Reviews.diffSnapshots(snap1, Reviews.snapshotPlays(edited));
+  assert.equal(diff.changes[0].timestamp, '2026-06-01T23:56:00.000Z',
+    'the row carries the play endTime from the payload');
+  assert.notEqual(diff.changes[0].timestamp, diff.changes[0].observedAt);
 });
 
 check('a play vanishing from the payload is an irregularity, not silence', () => {
@@ -207,6 +229,36 @@ check('a used counter moving backwards is an irregularity', () => {
   assert.equal(out.length, 1);
   assert.equal(out[0].category, 'irregularity');
   assert.match(out[0].detail, /went from 2 to 1/);
+});
+
+check('review rows carry the event clock, not the retrieval time', () => {
+  const items = Reviews.extractGameReviews(feed);
+  const mgr = items.find((i) => i.category === 'challenge');
+  assert.equal(mgr.timestamp, '2026-06-01T23:56:00.000Z',
+    'about.endTime of the reviewed play is the event clock');
+  assert.equal(mgr.timestampPrecision, 'second');
+  assert.ok(mgr.observedAt, 'when this browser saw it is kept separately');
+  assert.notEqual(mgr.timestamp, mgr.observedAt,
+    'the timestamp must never be the moment the data was retrieved');
+});
+
+check('rows carry no raw reviewDetails payload (no operator-only bloat)', () => {
+  const items = Reviews.extractGameReviews(feed);
+  for (const entry of items) {
+    assert.deepEqual(Object.keys(entry.reviewSummary).sort(),
+      ['inProgress', 'isOverturned', 'reviewType']);
+    assert.equal(JSON.stringify(entry).includes('Official payload'), false);
+    assert.equal('note' in entry, false, 'no retrieval note text is attached to a review row');
+    assert.equal('challengeTeamId' in entry.reviewSummary, false);
+    assert.equal('review' in entry, false,
+      'a flat row must not carry the legacy nested-entry discriminator key');
+  }
+});
+
+check('outcome text does not overstate a non-overturn as "confirmed"', () => {
+  assert.equal(Reviews.outcomeText({ inProgress: false, isOverturned: false }), 'Call on field stands');
+  assert.equal(Reviews.outcomeText({ inProgress: true }), 'Under Review');
+  assert.equal(Reviews.outcomeText({ inProgress: false, isOverturned: true }), 'Overturned');
 });
 
 /*

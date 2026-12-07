@@ -618,6 +618,27 @@ input[type="date"] {
 .live-dot.stale { background: var(--amber); }
 .pitching-table { margin-top: 10px; }
 
+/* --- event time + scoring log ------------------------------------------- */
+.event-time {
+  font-size: 12px;
+  color: var(--muted);
+  margin-top: 2px;
+  font-family: var(--mono);
+}
+.page-scoring .scoring-head { margin-bottom: 12px; }
+.page-scoring .scoring-head p { margin: 6px 0; line-height: 1.5; }
+.scoring-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  align-items: baseline;
+  margin-top: 8px;
+  font-size: 13px;
+}
+.scoring-table td { vertical-align: top; }
+.scoring-table td:first-child { white-space: nowrap; font-family: var(--mono); font-size: 12px; }
+.page-scoring .empty-state { margin-top: 12px; }
+
 @media (max-width: 640px) {
   .atbat { grid-template-columns: 1fr; }
   .forecast-head { grid-template-columns: 1fr; }

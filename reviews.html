@@ -28,6 +28,7 @@
       <span class="brand-sub">replay feed · all games</span>
     </div>
     <a class="btn btn-ghost" href="index.html">← Scoreboard</a>
+    <a class="btn btn-ghost" href="scoring.html" title="Persistent official-scorer pending rulings and scoring changes — separate from this alert feed">📝 Scoring Log</a>
     <div class="date-nav">
       <button class="btn btn-ghost" onclick="ReplayFeed.prevDay()" title="Previous day">←</button>
       <input type="date" id="date-picker" onchange="ReplayFeed.pickDate()" aria-label="Game date">
@@ -36,7 +37,8 @@
     </div>
     <div id="date-label" class="date-label"></div>
     <div class="feed-controls">
-      <button id="sound-toggle-btn" class="btn btn-ghost" title="Toggle alert sound — a gentle raindrop chime for new challenges/reviews/boundary calls, official-scorer pending rulings and official scoring changes (not ABS), and the same chime whenever an active review could remove a run already on the scoreboard">🔇 Sound Off</button>
+      <button id="sound-toggle-btn" class="btn btn-ghost" title="Alert sound: a soft ~3 s raindrop for every new alert row. Off by default.">🔕 Alert sound Off</button>
+      <button id="sound-test-btn" class="btn btn-ghost" title="Play the alert sound once — works whether alerts are on or off, and never changes your setting">🔉 Test sound</button>
       <button id="notify-toggle-btn" class="btn btn-ghost" title="Toggle desktop notifications for run-at-risk reviews — a popup the moment an active review could take a run off the scoreboard">⚪ Run Alerts Off</button>
       <button id="refresh-btn" class="btn">Refresh</button>
       <span class="countdown" id="countdown" title="Seconds until the next poll"></span>
@@ -98,15 +100,22 @@
       a player/club review —
       <a href="https://www.mlb.com/official-information/scoring-changes" target="_blank" rel="noopener">mlb.com/official-information/scoring-changes</a>).
       A change can only be tracked when its initial call was observed before the change landed;
-      finals are re-scanned for 30 minutes after they end (at most every 30 seconds) to catch
-      rulings published after the game. Payload edits without a reclassification (description /
-      RBI / score only) and plays that vanish from the payload are flagged as irregularities for
-      review, never corrected or hidden.
+      finals are re-scanned on a slower cadence after they end to catch rulings published after
+      the game. A description / RBI / score edit with no reclassification is an official-scorer
+      edit too, so it is published as one ("Official Scoring Edit") rather than hidden; plays
+      that vanish from the payload are flagged as irregularities, never corrected.
+      Rows are ordered by the event's own official time, newest first — never by the moment this
+      page fetched them — so a new poll can add a row but can never re-order the ones on screen.
+      The list is redrawn only when the order actually changes.
       Every tracked entry is also logged to this browser (one log per date, newest seven dates
       kept, 500 most-recent rows) so a refresh or a later visit restores the feed rows, the
       scoring baselines and the flagged irregularities before the first scan runs; the log holds
       only observed payload data, and anything malformed in it is dropped with a console warning
       rather than guessed.
+      <strong>Official Scoring Log:</strong> pending official-scorer rulings and scoring changes are
+      also kept in their own separate, refresh-proof log on
+      <a href="scoring.html">the Scoring Log page</a> — separate storage, separate polling and no
+      sound, so work on scoring can never disturb an alert.
       <a href="flagged.html">Flagged for Review</a> — indicators, counters and
       reconstruction notes that need a human check.
       Not affiliated with MLB or MLB Advanced Media.

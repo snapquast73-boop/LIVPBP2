@@ -130,9 +130,11 @@ check('every row is classified as an ABS challenge from reviewType MJ', () => {
   }
 });
 
-check('outcomes follow isOverturned (two overturned pitches, one confirmed play)', () => {
+check('outcomes follow isOverturned (two overturned pitches, one not overturned)', () => {
   const outcomes = items.map((it) => it.outcome).sort();
-  assert.deepEqual(outcomes, ['Call Stands / Confirmed', 'Overturned', 'Overturned']);
+  // isOverturned:false means only that the call stood — MLB does not tell us
+  // here whether it was "confirmed", so the label no longer claims it was.
+  assert.deepEqual(outcomes, ['Call on field stands', 'Overturned', 'Overturned']);
 });
 
 check('pitch-level rows are bound to their playEvents index and pitch number', () => {

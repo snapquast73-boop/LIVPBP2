@@ -25,6 +25,7 @@ jobs:
       - run: node tools/review-test.mjs
       - run: node tools/hit-model-test.mjs
       - run: node tools/reviews-feed-test.mjs
+      - run: node tools/scoring-log-test.mjs
       - run: node tools/feed-fields-test.mjs
       - run: node tools/page-render-test.mjs
       - run: node tools/link-check.mjs

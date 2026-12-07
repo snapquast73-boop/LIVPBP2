@@ -102,8 +102,73 @@
     var r = rd || {};
     if (r.inProgress === true) return 'Under Review';
     if (r.isOverturned === true) return 'Overturned';
-    if (r.isOverturned === false) return 'Call Stands / Confirmed';
+    if (r.isOverturned === false) return 'Call on field stands';
     return r.inProgress === false ? 'Resolved' : 'Unknown';
+  }
+
+  /**
+   * The official clock for an event, in milliseconds.
+   *
+   * Ordering must follow when the event happened, never when this page asked
+   * for it (a poll after a rain delay would otherwise reshuffle the whole
+   * feed). `about.endTime` / `about.startTime` are the play's own official
+   * timestamps; a pitch event carries the same pair on the event itself when
+   * the payload includes it. `gameDate` is only a last resort.
+   *
+   * Returns NaN when the payload carries no clock at all — callers must treat
+   * that as "time not observed" instead of inventing one.
+   */
+  function eventTimeMs(about, event, gameData) {
+    var candidates = [
+      about && about.endTime,
+      event && event.endTime,
+      event && event.startTime,
+      about && about.startTime,
+      gameData && gameData.datetime && gameData.datetime.dateTime,
+      gameData && gameData.gameDate,
+    ];
+    var best = NaN;
+    candidates.forEach(function (iso) {
+      if (!iso) return;
+      var t = Date.parse(iso);
+      if (Number.isFinite(t) && (!Number.isFinite(best) || t > best)) best = t;
+    });
+    return best;
+  }
+
+  /** ISO form of a millisecond clock; '' when the clock was not observed. */
+  function toIso(ms) {
+    return Number.isFinite(ms) ? new Date(ms).toISOString() : '';
+  }
+
+  /**
+   * How exact the event clock is:
+   *   'second' — the play or pitch carried its own start/end time
+   *   'date'   — only the game date was available (shown as a date, not a time)
+   *   'none'   — no clock at all (rendered as "time not observed")
+   */
+  function timestampPrecision(about, event, gameData, scope) {
+    var own = (scope === 'event' && event && (event.endTime || event.startTime)) ||
+      (about && (about.endTime || about.startTime));
+    if (own && Number.isFinite(Date.parse(own))) return 'second';
+    if (gameData && (gameData.datetime && gameData.datetime.dateTime || gameData.gameDate)) {
+      return 'date';
+    }
+    return 'none';
+  }
+
+  /**
+   * The bloat-free subset of `reviewDetails` worth keeping on a row. The raw
+   * object is never copied onto an entry, so operator-only fields cannot leak
+   * into the trackers as "Official payload: …" text.
+   */
+  function reviewDetailsSubset(rd) {
+    var r = rd || {};
+    return {
+      reviewType: r.reviewType || '',
+      isOverturned: r.isOverturned === undefined ? null : r.isOverturned,
+      inProgress: r.inProgress === undefined ? null : r.inProgress,
+    };
   }
 
   /* --------------------------------------------------------------- counters */
@@ -335,6 +400,17 @@
           possible.home = Math.max(0, possible.home);
         }
 
+        // Event clock: the play's own official time (never the poll time).
+        // A pitch-scoped row is stamped with its own pitch event when the
+        // payload carries one, otherwise with the play it belongs to.
+        var pitchEvent = null;
+        if (d.playIndex !== null && d.playIndex !== undefined) {
+          pitchEvent = (play.playEvents || [])[d.playIndex] || null;
+        }
+        var eventMs = d.scope === 'event'
+          ? eventTimeMs(about, pitchEvent, gameData)
+          : eventTimeMs(about, null, gameData);
+
         var entry = {
           id: String(gamePk) + ':' + (about.atBatIndex === undefined ? playIdx : about.atBatIndex) +
             ':' + (d.scope === 'play' ? 'play' : 'pitch' + d.playIndex) + ':' + (cls.code || 'x'),
@@ -378,12 +454,21 @@
           countersSummary: countersSummary(counters, awayAbbr, homeAbbr),
           counters: counters,
           gameStatus: (gameData.status && gameData.status.detailedState) || '',
-          timestamp: about.endTime || about.startTime || (gameData.gameDate || ''),
+          // `timestamp` is the event's official clock and is the ONLY sort key
+          // the feeds use. `observedAt` records when this browser saw the row and
+          // is never shown; `timestampPrecision` says whether the clock came from
+          // the play itself or only from its date.
+          timestamp: toIso(eventMs),
+          timestampPrecision: timestampPrecision(about, pitchEvent, gameData, d.scope),
+          observedAt: new Date().toISOString(),
+          // Named `reviewSummary`, not `review`: a top-level `review` key is the
+          // discriminator for the server's retired nested { gamePk, review }
+          // entry shape, and a flat row carrying it would be merged as one.
+          reviewSummary: reviewDetailsSubset(rd),
         };
 
-        if (d.playIndex !== null && d.playIndex !== undefined) {
-          var events = play.playEvents || [];
-          var ev = events[d.playIndex];
+        if (pitchEvent) {
+          var ev = pitchEvent;
           if (ev) {
             if (ev.count) entry.countAfter = { balls: ev.count.balls, strikes: ev.count.strikes };
             if (typeof ev.pitchNumber === 'number') {
@@ -421,6 +506,7 @@
       events.forEach(function (ev, evIdx) {
         var type = ev && ev.details ? ev.details.eventType : null;
         if (!type || !OS_PENDING_TYPES[type]) return;
+        var eventMs = eventTimeMs(about, ev, gameData);
         out.push({
           id: String(gamePk) + ':' + about.atBatIndex + ':os:' + evIdx,
           gamePk: gamePk,
@@ -449,9 +535,9 @@
             id: (play.matchup && play.matchup.pitcher && play.matchup.pitcher.id) || null,
             name: (play.matchup && play.matchup.pitcher && play.matchup.pitcher.fullName) || '',
           },
-          timestamp: about.endTime || about.startTime || (gameData.gameDate || ''),
-          note: 'A pending official-scorer ruling decides how the play is charged; ' +
-            'it never removes a run from the score.',
+          timestamp: toIso(eventMs),
+          timestampPrecision: timestampPrecision(about, ev, gameData, 'event'),
+          observedAt: new Date().toISOString(),
         });
       });
     });
@@ -497,9 +583,23 @@
         inning: about.inning,
         halfInning: about.halfInning,
         batter: (play.matchup && play.matchup.batter && play.matchup.batter.fullName) || '',
+        // The play's own official clock, so a detected change is stamped with
+        // when the play happened, not when the diff was noticed.
+        endTime: (about && about.endTime) || '',
+        startTime: (about && about.startTime) || '',
+        timeMs: eventTimeMs(about, null, gameData),
       };
     });
     return snap;
+  }
+
+  /** Small deterministic string hash (djb2) — ids for content-defined rows. */
+  function hashOf(str) {
+    var h = 5381;
+    for (var i = 0; i < str.length; i += 1) {
+      h = ((h * 33) ^ str.charCodeAt(i)) >>> 0;
+    }
+    return h.toString(36);
   }
 
   var OUT_EVENTS = {
@@ -526,9 +626,18 @@
         (before.isOut !== after.isOut) ||
         (before.outs !== null && after.outs !== null && before.outs !== after.outs) ||
         (before.errors !== after.errors);
+      var changedMs = Number.isFinite(after.timeMs) ? after.timeMs : Date.parse(after.endTime);
       if (reclassified) {
+        // The scoring change itself has no published clock; the event that was
+        // reclassified does. `observedAt` records when the diff was seen.
+        //
+        // The id names the transition, not the poll: re-observing the same
+        // hit->error change after a reload or a second tab produces the same id,
+        // so it is merged (and never re-alerted) instead of appearing again.
         changes.push({
-          id: String(next.gamePk) + ':' + key + ':score',
+          id: String(next.gamePk) + ':' + key + ':chg:' +
+            (before.eventType || '?') + '_' + (before.isOut ? 1 : 0) + '-' +
+            (after.eventType || '?') + '_' + (after.isOut ? 1 : 0),
           gamePk: next.gamePk,
           awayAbbr: next.awayAbbr,
           homeAbbr: next.homeAbbr,
@@ -542,28 +651,50 @@
           to: { event: after.event, eventType: after.eventType, isOut: after.isOut },
           description: after.description,
           scoreActual: { away: after.awayScore, home: after.homeScore },
-          timestamp: new Date().toISOString(),
-          note: 'Observed by diffing consecutive StatsAPI polls; the payload carries no ' +
-            'scoring-change marker.',
+          scoreBefore: { away: before.awayScore, home: before.homeScore },
+          timestamp: toIso(changedMs),
+          timestampPrecision: Number.isFinite(changedMs) ? 'second' : 'date',
+          observedAt: new Date().toISOString(),
         });
         return;
       }
+      // An edit to the description / RBI / score with no change to the
+      // classification is still an official-scorer edit (a charge rewritten
+      // without changing hit<->error, e.g. an RBI credited later). It is
+      // published as a scoring change, but its id hashes the edit itself so the
+      // same edit observed again (next poll, next tab, after a reload) maps to
+      // the same row and is merged rather than re-alerted. Two different edits
+      // of one play are two rows, which is what actually happened.
       var softEdit = before.description !== after.description ||
         (before.rbi !== after.rbi) ||
         (before.awayScore !== after.awayScore) || (before.homeScore !== after.homeScore);
       if (softEdit) {
-        irregularities.push({
-          id: String(next.gamePk) + ':' + key + ':edit',
+        changes.push({
+          id: String(next.gamePk) + ':' + key + ':edit:' + hashOf([
+            before.description, after.description, before.rbi, after.rbi,
+            before.awayScore, after.awayScore, before.homeScore, after.homeScore,
+          ].join('|')),
           gamePk: next.gamePk,
           awayAbbr: next.awayAbbr,
           homeAbbr: next.homeAbbr,
+          inning: after.inning,
+          halfInning: after.halfInning,
           atBatIndex: Number(key),
-          category: 'irregularity',
-          label: 'Payload edit without reclassification',
-          detail: 'Description/RBI/score changed with no change to the official ' +
-            'classification (' + (before.eventType || '?') + '). Not corrected or hidden.',
-          timestamp: new Date().toISOString(),
+          batter: after.batter,
+          category: 'scoring_change',
+          label: 'Official Scoring Edit',
+          fieldChanged: before.description !== after.description ? 'description'
+            : (before.rbi !== after.rbi ? 'RBI' : 'score'),
+          from: { event: before.event, eventType: before.eventType, isOut: before.isOut, description: before.description },
+          to: { event: after.event, eventType: after.eventType, isOut: after.isOut, description: after.description },
+          description: after.description,
+          scoreBefore: { away: before.awayScore, home: before.homeScore },
+          scoreActual: { away: after.awayScore, home: after.homeScore },
+          timestamp: toIso(changedMs),
+          timestampPrecision: Number.isFinite(changedMs) ? 'second' : 'date',
+          observedAt: new Date().toISOString(),
         });
+        return;
       }
     });
 

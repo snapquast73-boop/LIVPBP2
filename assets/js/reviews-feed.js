@@ -17,8 +17,14 @@
 (function (global) {
   'use strict';
 
-  var LIVE_SCAN_MS = 20000;
-  var IDLE_SCAN_MS = 60000;
+  // Poll cadence. The Replay Feed is the latency-critical surface, so a live
+  // slate is polled every LIVE_SCAN_MS (8 s) instead of 20 s. One scan of a
+  // 15-game slate is 1 schedule + N projected feed reads; the cadence stays
+  // inside the request budget recorded in docs/api-compliance.md, and the 429
+  // guard below always extends it.
+  var LIVE_SCAN_MS = 8000;
+  var WARM_SCAN_MS = 30000;   // nothing live, but the date has started/finished games
+  var IDLE_SCAN_MS = 60000;   // nothing has started yet
   var SOUND_COOLDOWN_MS = 2500;
 
   // NOTE: the `fields` projection is leaf-name based. Naming `reviewDetails` alone
@@ -58,6 +64,8 @@
   var audioCtx = null;
   var registryReady = Promise.resolve();
   var lastSlateSize = null;   // games on the last scanned date (null = not scanned yet)
+  var orderedIds = [];        // ids of the cards currently in the feed, in order
+  var lastScanAt = null;      // when the last successful scan finished
 
   function init() {
     var params = new URLSearchParams(window.location.search);
@@ -124,11 +132,15 @@
 
   function bindControls() {
     var soundBtn = document.getElementById('sound-toggle-btn');
+    var testBtn = document.getElementById('sound-test-btn');
     var notifyBtn = document.getElementById('notify-toggle-btn');
     var refreshBtn = document.getElementById('refresh-btn');
 
     function paintButtons() {
-      if (soundBtn) soundBtn.textContent = soundOn ? '🔊 Sound On' : '🔇 Sound Off';
+      if (soundBtn) soundBtn.textContent = soundOn ? '🔔 Alert sound On' : '🔕 Alert sound Off';
+      if (soundBtn) soundBtn.title = soundOn
+        ? 'Alert sound is on — every new alert row plays a ~3 s raindrop. Click to mute.'
+        : 'Alert sound is off. Click to turn it on and hear the raindrop immediately.';
       if (notifyBtn) notifyBtn.textContent = notifyOn ? '🔴 Run Alerts On' : '⚪ Run Alerts Off';
       if (soundBtn) soundBtn.setAttribute('aria-pressed', soundOn ? 'true' : 'false');
       if (notifyBtn) notifyBtn.setAttribute('aria-pressed', notifyOn ? 'true' : 'false');
@@ -139,8 +151,17 @@
       soundBtn.addEventListener('click', function () {
         soundOn = !soundOn;
         localStorage.setItem('livpbp_sound', soundOn ? '1' : '0');
-        if (soundOn) chime(); // user gesture: also unlocks the audio context
+        // This click is a user gesture, so it both unlocks the audio context and
+        // proves the sound works: turning it on always plays the raindrop once,
+        // bypassing the cooldown so a quick on/off test is audible.
+        if (soundOn) playRaindrop(1);
         paintButtons();
+      });
+    }
+    if (testBtn) {
+      testBtn.addEventListener('click', function () {
+        // Preview-only: never changes the soundOn setting, never alerts.
+        playRaindrop(1);
       });
     }
     if (notifyBtn) {
@@ -160,50 +181,82 @@
   /* ---------------------------------------------------------------- sound */
 
   /**
-   * A gentle synthesized raindrop chime: three soft sine drops blooming into a
-   * warm two-note chime with a short echo. Pure WebAudio, no asset, ~1.2 s.
+   * A soft rain-drop alert, about three seconds long.
+   *
+   * Design goals, given that this is meant to be heard all day:
+   *   - no square/sawtooth edges, no sharp attack: sine partials with a short
+   *     fade-in, so nothing clicks even on laptop speakers;
+   *   - falling pitch per drop (the "plip" of a drop), not a rising alarm;
+   *   - peak gain well under 0.1 so it stays comfortable at season length;
+   *   - drops are detuned slightly so repeats do not sound mechanical.
+   * Pure WebAudio: no asset to load, nothing to fail.
    */
+  var RAINDROP_DROPS = [
+    { at: 0.00, from: 1180, to: 640, gain: 0.062, decay: 0.34 },
+    { at: 0.22, from: 1020, to: 560, gain: 0.052, decay: 0.38 },
+    { at: 0.52, from: 1320, to: 720, gain: 0.048, decay: 0.30 },
+    { at: 0.78, from: 940, to: 520, gain: 0.054, decay: 0.42 },
+    { at: 1.18, from: 1120, to: 600, gain: 0.045, decay: 0.36 },
+    { at: 1.62, from: 860, to: 470, gain: 0.050, decay: 0.46 },
+    { at: 2.05, from: 1240, to: 660, gain: 0.040, decay: 0.34 },
+    { at: 2.48, from: 980, to: 540, gain: 0.034, decay: 0.44 },
+  ];
+
+  /** Lazily created, resumed on a user gesture (browser autoplay rules). */
+  function audio() {
+    var Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!Ctx) return null;
+    if (!audioCtx) audioCtx = new Ctx();
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+    return audioCtx;
+  }
+
+  /** Schedule one raindrop alert on `ctx`. Returns the end time in seconds. */
+  function scheduleRaindrop(ctx, startAt, gainScale) {
+    var scale = typeof gainScale === 'number' ? gainScale : 1;
+    var end = startAt;
+    RAINDROP_DROPS.forEach(function (d) {
+      // body of the drop: fundamental + a quieter higher partial
+      [1, 2].forEach(function (partial, k) {
+        var osc = ctx.createOscillator();
+        var gain = ctx.createGain();
+        var t0 = startAt + d.at;
+        var peak = d.gain * scale * (k === 0 ? 1 : 0.22);
+        var tail = d.decay * (k === 0 ? 1 : 0.6);
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(d.from * partial, t0);
+        osc.frequency.exponentialRampToValueAtTime(d.to * partial, t0 + tail);
+        // fade in over 25 ms, decay exponentially: no click, no hard attack
+        gain.gain.setValueAtTime(0.0001, t0);
+        gain.gain.exponentialRampToValueAtTime(peak, t0 + 0.025);
+        gain.gain.exponentialRampToValueAtTime(0.0001, t0 + tail);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(t0);
+        osc.stop(t0 + tail + 0.02);
+      });
+      end = Math.max(end, startAt + d.at + d.decay);
+    });
+    return end;
+  }
+
+  /** Play the alert if sound is on (respecting the cooldown). */
   function chime() {
     if (!soundOn) return;
     var now = Date.now();
     if (now - lastChimeAt < SOUND_COOLDOWN_MS) return;
     lastChimeAt = now;
+    playRaindrop(1);
+  }
+
+  /** Ignore the cooldown: used by the "test the alert" button. */
+  function playRaindrop(gainScale) {
     try {
-      var Ctx = window.AudioContext || window.webkitAudioContext;
-      if (!Ctx) return;
-      if (!audioCtx) audioCtx = new Ctx();
-      if (audioCtx.state === 'suspended') audioCtx.resume();
-      var ctx = audioCtx;
-      var start = ctx.currentTime;
-      var drops = [0, 0.06, 0.12];
-      drops.forEach(function (offset, i) {
-        var osc = ctx.createOscillator();
-        var gain = ctx.createGain();
-        osc.type = 'sine';
-        osc.frequency.setValueAtTime(880 + i * 120, start + offset);
-        osc.frequency.exponentialRampToValueAtTime(560 + i * 60, start + offset + 0.18);
-        gain.gain.setValueAtTime(0.0001, start + offset);
-        gain.gain.exponentialRampToValueAtTime(0.09, start + offset + 0.02);
-        gain.gain.exponentialRampToValueAtTime(0.0001, start + offset + 0.35);
-        osc.connect(gain).connect(ctx.destination);
-        osc.start(start + offset);
-        osc.stop(start + offset + 0.4);
-      });
-      [659.25, 987.77].forEach(function (freq, i) {
-        var osc = ctx.createOscillator();
-        var gain = ctx.createGain();
-        osc.type = 'sine';
-        osc.frequency.value = freq;
-        var at = start + 0.28 + i * 0.18;
-        gain.gain.setValueAtTime(0.0001, at);
-        gain.gain.exponentialRampToValueAtTime(0.12, at + 0.04);
-        gain.gain.exponentialRampToValueAtTime(0.0001, at + 0.75);
-        osc.connect(gain).connect(ctx.destination);
-        osc.start(at);
-        osc.stop(at + 0.8);
-      });
+      var ctx = audio();
+      if (!ctx) return;
+      scheduleRaindrop(ctx, ctx.currentTime + 0.02, gainScale);
     } catch (err) {
-      console.warn('ReplayFeed: chime unavailable', err);
+      console.warn('ReplayFeed: alert sound unavailable', err);
     }
   }
 
@@ -219,13 +272,40 @@
 
   /* ------------------------------------------------------------------ scan */
 
+  /* ----------------------------------------------------------- poll timing */
+
+  /**
+   * How long to wait before the next scan.
+   *
+   * The whole point of this page is to be first, so it spends its budget where
+   * a review can actually appear:
+   *   - a game is Live                        -> LIVE_SCAN_MS
+   *   - no game is live but one is scored yet  -> WARM_SCAN_MS (finals are still
+   *     re-read at a lower rate, because that is where a post-game official
+   *     scoring change lands)
+   *   - nothing has started yet               -> IDLE_SCAN_MS
+   * A 429 quiet period always wins: while `MLBAPI.quietRemainingMs()` is set the
+   * page waits it out instead of probing, so it can never answer a slow-down
+   * request with a retry storm.
+   */
+  function nextDelay(games) {
+    var quiet = MLBAPI.quietRemainingMs();
+    if (quiet > 0) return Math.min(Math.max(quiet + 1000, 5000), 300000);
+    var live = false;
+    var inProgress = false;
+    (games || []).forEach(function (g) {
+      var state = g && g.status && g.status.abstractGameState;
+      if (state === 'Live') live = true;
+      if (state === 'Live' || state === 'Final') inProgress = true;
+    });
+    if (live) return LIVE_SCAN_MS;
+    return inProgress ? WARM_SCAN_MS : IDLE_SCAN_MS;
+  }
+
   function scheduleNextScan(games) {
     if (scanTimer) { clearTimeout(scanTimer); scanTimer = null; }
     if (ticker) { clearInterval(ticker); ticker = null; }
-    var live = (games || []).some(function (g) {
-      return g.status && g.status.abstractGameState === 'Live';
-    });
-    var delay = live ? LIVE_SCAN_MS : IDLE_SCAN_MS;
+    var delay = nextDelay(games);
     countdown = Math.round(delay / 1000);
     paintCountdown();
     ticker = setInterval(function () {
@@ -356,10 +436,13 @@
     merged.savedAt = Date.now();
     log = FeedLog.saveDate(currentDate, merged);
 
+    lastScanAt = Date.now();
     renderAll();
+    var quietLeft = MLBAPI.quietRemainingMs();
     setStatus('Updated ' + new Date().toLocaleTimeString() + ' · Scanned ' +
-      result.scannable.length + ' game(s)' +
-      (MLBAPI.quietRemainingMs() > 0 ? ' · API asked us to slow down' : ''));
+      result.scannable.length + ' game(s) · next in ' +
+      Math.round(nextDelay(result.games) / 1000) + 's' +
+      (quietLeft > 0 ? ' · API asked us to slow down (' + Math.ceil(quietLeft / 1000) + 's)' : ''));
   }
 
   /* --------------------------------------------------------------- render */
@@ -512,6 +595,9 @@
     if (e.category === 'irregularity') {
       return '<div class="tracker"><div class="tracker-row">' + UI.esc(e.detail || '') + '</div></div>';
     }
+    // Only ranges the payload actually supports are shown. Nothing about the
+    // retrieval itself ("page opened after the ruling", "not observed") is shown
+    // here: a missing value renders as an em dash in its own row instead.
     var rows = ['<div class="tracker-row"><span class="stat-lbl">Before review</span><span>' +
       UI.esc(fmtScore(e.scoreBefore)) + '</span></div>'];
     if (e.possibleAfter) {
@@ -523,9 +609,35 @@
     }
     if (e.scoreActual && (e.scoreActual.away !== null || e.scoreActual.home !== null)) {
       rows.push('<div class="tracker-row"><span class="stat-lbl">Actual after</span><span>' +
-        UI.esc(fmtScore(e.scoreActual)) + ' <span class="muted">(official score after the reviewed play)</span></span></div>');
+        UI.esc(fmtScore(e.scoreActual)) + '</span></div>');
     }
     return '<div class="tracker">' + rows.join('') + '</div>';
+  }
+
+  /** Official feed URL for a game, used as the per-row source link. */
+  function feedUrlFor(gamePk) {
+    return MLBAPI.BASE_V11 + '/game/' + encodeURIComponent(gamePk) + '/feed/live';
+  }
+
+  /** Meaning of an official review code, from the /gameStatus registry. */
+  function reviewTypeMeaning(code) {
+    var info = Reviews.statusInfo(code);
+    if (!info || !info.detailedState) return '';
+    return ' (' + info.detailedState + ')';
+  }
+
+  /**
+   * The event's own clock, never the moment the page learned about it.
+   * A row with no official clock says so instead of showing a fetch time.
+   */
+  function eventTimeLabel(e) {
+    if (e.timestampPrecision === 'second' && e.timestamp) {
+      return UI.formatDateTime(e.timestamp) + ' event time';
+    }
+    if (e.timestampPrecision === 'date' && e.timestamp) {
+      return UI.formatDateTime(e.timestamp) + ' (game date; play time not published)';
+    }
+    return 'Event time not published';
   }
 
   function entryHtml(e) {
@@ -533,7 +645,8 @@
     if (e.challengerAbbr) {
       bits.push(e.challengerAbbr + ' ' + (e.category === 'abs' ? 'ABS challenge' : 'challenge'));
     }
-    if (e.reviewType) bits.push('code ' + e.reviewType);
+    // `reviewType` is shown with its official meaning, not as a bare code.
+    if (e.reviewType) bits.push('reviewType ' + e.reviewType + reviewTypeMeaning(e.reviewType));
     if (e.pitchNumber) bits.push('pitch ' + e.pitchNumber + (e.pitchCountBefore ? ' (' + e.pitchCountBefore + ' before)' : ''));
     if (e.countAfter) bits.push('count after ' + e.countAfter.balls + '-' + e.countAfter.strikes);
     if (e.batter && e.batter.name) bits.push(e.batter.name + ' vs ' + (e.pitcher && e.pitcher.name ? e.pitcher.name : ''));
@@ -545,7 +658,8 @@
           ? UI.esc(e.awayAbbr) + ' @ ' + UI.esc(e.homeAbbr)
           : 'Game ' + UI.esc(e.gamePk === undefined || e.gamePk === null ? '?' : e.gamePk)) + '</strong>' +
           '<span class="muted"> · ' + UI.esc(UI.inningLabel(e.inning, e.halfInning)) + ' · ' +
-          UI.esc(e.label || '') + '</span></div>' +
+          UI.esc(e.label || '') + '</span>' +
+          '<div class="event-time">' + UI.esc(eventTimeLabel(e)) + '</div></div>' +
         '<div>' + (e.runsAtRisk > 0
           ? '<span class="pill pill-risk">⚠️ ' + e.runsAtRisk + ' run(s) at risk</span> ' : '') +
           '<span class="pill ' + (e.inProgress ? 'pill-review' : 'pill-final') + '">' +
@@ -557,17 +671,17 @@
       (e.counterLine ? '<div class="counter-line">' + UI.esc(e.counterLine) + '</div>' : '') +
       (e.countersSummary ? '<div class="muted small">' + UI.esc(e.countersSummary) + '</div>' : '') +
       (e.note ? '<div class="muted small">' + UI.esc(e.note) + '</div>' : '') +
-      (e.gamePk ? '<div class="muted small"><a href="game.html?gamePk=' +
-        encodeURIComponent(e.gamePk) + '">Open Game →</a></div>' : '') +
+      (e.gamePk ? '<div class="muted small">' +
+        '<a href="game.html?gamePk=' + encodeURIComponent(e.gamePk) + '">Open Game →</a> · ' +
+        '<a href="' + UI.esc(feedUrlFor(e.gamePk)) + '" target="_blank" rel="noopener">' +
+        'MLB feed</a></div>' : '') +
     '</article>';
   }
 
   function renderFeed() {
     var el = document.getElementById('feed-list');
     if (!el) return;
-    var rows = allEntries().filter(matchesTab).sort(function (a, b) {
-      return String(b.timestamp || '').localeCompare(String(a.timestamp || ''));
-    });
+    var rows = FeedLog.sortEntries(allEntries().filter(matchesTab));
     if (!rows.length) {
       // An off-day (or the off-season) is not a filter miss: say so, the way
       // the reference build does, instead of implying that tracking failed.
@@ -577,7 +691,13 @@
         : '<div class="empty-state">No matching review events for this date/filter.</div>';
       return;
     }
-    el.innerHTML = rows.map(entryHtml).join('');
+    // Rows are keyed by id in feed order. If the order did not change, the list
+    // is left exactly as it is: this is what stops the feed jumping around while
+    // a reader is scrolling it. New/changed order replaces the list in one go.
+    if (FeedLog.orderChanged(orderedIds, rows)) {
+      orderedIds = rows.map(function (r) { return String(r.id); });
+      el.innerHTML = rows.map(entryHtml).join('');
+    }
   }
 
   /* ------------------------------------------------------------ date nav */
@@ -585,6 +705,7 @@
   function goToDate(next) {
     currentDate = next;
     lastSlateSize = null;
+    orderedIds = [];
     log = FeedLog.loadDate(currentDate, function (merged) {
       log = merged;
       rebuildSeen();
