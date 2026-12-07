@@ -630,6 +630,8 @@
         (e.description ? ' · ' + UI.esc(e.description) : '');
     }
     var score = fmtScore(e.scoreActual);
+    var batter = e.batter && typeof e.batter === 'object' ? (e.batter.name || '')
+      : (e.batter || '');
     var kindLabel = e.kind === 'pending'
       ? '<span class="pill pill-review">Pending</span>'
       : '<span class="pill pill-final">Scoring change</span>';
@@ -638,7 +640,7 @@
       '<td>' + UI.esc(game) + '</td>' +
       '<td>' + UI.esc(inning) + '</td>' +
       '<td>' + kindLabel + '</td>' +
-      '<td>' + UI.esc(e.batter || '') + '</td>' +
+      '<td>' + UI.esc(batter) + '</td>' +
       '<td>' + what + '</td>' +
       '<td>' + UI.esc(score) + '</td>' +
       '<td><a href="game.html?gamePk=' + encodeURIComponent(e.gamePk) + '">Open →</a></td>' +

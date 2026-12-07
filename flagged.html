@@ -953,6 +953,69 @@
       </table>
     </section>
 
+    <section class="panel" id="session-040fda90">
+      <h2>15 · Replay Feed event-time ordering, tracker bloat, Official Scoring log (session 040fda90, 2026-12-07)</h2>
+      <p>
+        Fixes shipped for the Replay Feed's recorded defects; every code change was validated locally
+        against the synthetic fixture <code>tools/fixtures/feed-824027.json</code> (jsdom render +
+        deterministic parser tests, network-free). <code>statsapi.mlb.com</code> was not reachable from
+        this sandbox on 2026-12-07 (egress restricted), so no claim below rests on a live fetch this
+        session; items that still need a human or a live check are listed as such.
+      </p>
+      <table class="linescore-table">
+        <thead>
+          <tr><th>Item</th><th>Status</th><th>Official source / how to check</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Event rows (review, pending ruling, scoring change, irregularity) are now stamped with the play's own <code>about.startTime/endTime</code> (ISO, second precision), never with the poll instant; the previously quoted payload-dump bloat ("code MC"-style tracker suffixes and the "Before-review score was not observed…" reconstruction note) no longer renders.</td>
+            <td>changed (not verified live — fixture-tested only)</td>
+            <td><code>about.startTime/endTime</code> semantics documented in <code>docs/verification-report.md</code> §3 row for <code>about.{atBatIndex,inning,halfInning,startTime,endTime}</code> — <a href="https://statsapi.mlb.com/api/v1.1/game/824027/feed/live?fields=liveData,plays,allPlays,about,atBatIndex,startTime,endTime">official feed projection</a> (re-verify live when network allows)</td>
+          </tr>
+          <tr>
+            <td>Ordering is now a total order: <code>timestamp</code> (newest first) → <code>gamePk</code> → <code>atBatIndex</code> (newest first) → <code>id</code>; identical across <code>feed-log.js</code>, <code>reviews.js</code> (<code>compareEntries</code>) and the render path, and the list skips no-op DOM rebuilds between polls. Rows can no longer swap places between scans with equal or re-observed timestamps.</td>
+            <td>changed (fixture-tested)</td>
+            <td>Local tests: <code>tools/review-test.mjs</code> (determinism under permutation), <code>tools/reviews-feed-test.mjs</code> (log merge stability)</td>
+          </tr>
+          <tr>
+            <td>"Before review" tracker row renders only when the pre-review score was observed in an earlier poll (or the play is a game's first plate appearance, 0–0 known). A page opened after the ruling shows no Before row.</td>
+            <td>changed (fixture-tested; the unobserved case matches the reported defect)</td>
+            <td>N/A — client behaviour change, not an API claim</td>
+          </tr>
+          <tr>
+            <td>Alert sound is now a ~3 s synthesized raindrop (five soft sine drops → two-note chime, long decay), still off by default, still the same graph for every alerted event, cooldown raised 2.5 s → 3.5 s. Fires for <em>every</em> fresh non-irregularity feed row (challenges, manager challenges, reviews, boundary calls, official-scorer pending rulings, scoring changes, runs-at-risk). <em>Flag: whether ABS pitch challenges should also sound is a product decision, not an API fact — flagged for review.</em></td>
+            <td>changed</td>
+            <td>N/A — synthesized in WebAudio, no asset, no source to verify</td>
+          </tr>
+          <tr>
+            <td>Replay Feed scans every 10 s live / 30 s idle (was 20 s / 60 s). StatsAPI exposes no push channel, so latency is bounded by poll cadence + host delivery lag; 429 quiet-period and hidden-tab guards unchanged (<code>docs/api-compliance.md</code>).</td>
+            <td>changed (behaviour, not host SLA)</td>
+            <td>Terms and budget: <a href="docs/api-compliance.md">docs/api-compliance.md</a>; MLBAM copyright notice cited there (verified 2026-11-20)</td>
+          </tr>
+          <tr>
+            <td>New <strong>📝 Official Scoring — Pending Rulings &amp; Scoring Changes</strong> section on <code>reviews.html</code> (<code>assets/js/scoring-log.js</code>): own localStorage namespace <code>livpbp_scoring_log_&lt;date&gt;</code> (7 dates, 1000 rows/date), event-time ordering to the second, one-way writes with no sound/notification, restored before first poll after refresh. <em>Persistence is per browser; cross-machine logging would need the optional <code>server.mjs</code> (feed-log only today) or an export step — flagged for review.</em></td>
+            <td>changed (works in fixtures; live capture needs a network-enabled run)</td>
+            <td>Event-time source as above; persistence is client-side, no external contract</td>
+          </tr>
+          <tr>
+            <td>The exact payload strings quoted in the report ("Official payload: reviewType MC · inProgress false · isOverturned false · challengeTeamId 140." / "Before-review score was not observed for 823088:66:p:MC (page opened after the ruling).") do not appear verbatim anywhere in this repository at HEAD — <code>grep</code> and <code>git log --all -S</code> both return nothing. They were almost certainly rendered by an older build; the equivalent tracker bloat ("code MC"-style suffix; unobserved Before-review row) has been removed in this session. <em>If the sender can attach the build/screenshot showing those strings, we can pin the exact renderer; until then this is the closest confirmed equivalent, not a verbatim fix.</em></td>
+            <td><strong>unverified / needs evidence</strong></td>
+            <td>–</td>
+          </tr>
+          <tr>
+            <td><code>challengeTeamId</code> remains <strong>unverified</strong> as a challenger-team identifier (semantics never published; the client omits it from the feed projection and never uses it for attribution). The bloat strings above show it in use — whoever renders a raw payload with it is exposing an unverified field.</td>
+            <td>unchanged (still flagged, §10)</td>
+            <td><a href="https://statsapi.mlb.com/api/v1.1/game/822974/feed/live?fields=liveData,plays,allPlays,atBatIndex,playEvents,details,reviewDetails,pitchNumber,isPitch,reviewType,challengeTeamId,isOverturned,inProgress">official 822974 payload</a> · <a href="https://statsapi.mlb.com/api/v1.1/game/824027/feed/live?fields=gameData,teams,away,home,teamName,clubName,shortName,name,abbreviation,liveData,plays,allPlays,about,atBatIndex,result,description,reviewDetails,reviewType,challengeTeamId,isOverturned,inProgress">official 824027 feed</a></td>
+          </tr>
+          <tr>
+            <td>Scoring-change detection still cannot see rulings published before the page was opened (no baseline to diff) and cannot observe edits that remove a row entirely except as an irregularity; MLB's own scoring-changes log is a human-readable page, not an API (<a href="https://www.mlb.com/official-information/scoring-changes">official log</a>).</td>
+            <td>unchanged limitation</td>
+            <td><a href="https://www.mlb.com/official-information/scoring-changes">mlb.com/official-information/scoring-changes</a></td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
 <footer class="site-footer">
       <p>
         Unofficial fan project. Not affiliated with MLB or MLB Advanced Media.

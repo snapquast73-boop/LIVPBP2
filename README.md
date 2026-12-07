@@ -108,17 +108,19 @@ mlb.com uses, re-implemented from scratch in vanilla HTML/CSS/JS.
     **⚠️ Runs at Risk**, **✏️ Scoring Changes** and **Flagged** (payload-edit and
     vanish irregularities, never corrected) —,
     summary stats for the whole day, and an optional **sound alert** — a gentle
-    synthesized raindrop chime (three soft drops blooming into a warm two-note
-    chime, ~1.2s, pure sine tones with a light echo) when a new challenge, review,
-    or boundary call lands. It is off by default, remembers your choice per
-    browser, and never fires for routine ABS pitch challenges (the run-at-risk
-    case below is the one exception, and it uses this exact same chime).
+    synthesized raindrop chime (~3 s: five soft drops falling in pitch, blooming
+    into a warm two-note chime with a long decay; pure WebAudio, no asset) that
+    plays for every new feed event (challenges, manager challenges, reviews,
+    boundary calls, official-scorer pending rulings, scoring changes) and for a
+    run-at-risk review, subject to a 3.5 s cooldown. It is off by default,
+    remembers your choice per browser, and doubles as the page's alert-system test —
+    toggle it on/off in the header.
   - **⚠️ Runs at Risk — "could this review take a run OFF the board?"** The feed
     tracks, per review, whether the call on the field credited runs to the very
     event now under review, so an overturn could remove them from the score. When
     it can, you get, immediately: the **same gentle raindrop chime** used for any
     new review (one alert sound for the whole page — it is literally the same
-    audio graph, and shares its 2.5s cooldown), an
+    audio graph, and shares its 3.5 s cooldown), an
     optional **desktop notification**, a persistent **red banner** at the top of
     the page listing every affected game with the call-stands score and — only
     when the payload actually supports it — the score if the runs come off,
@@ -328,6 +330,8 @@ for archived games the request is scoped to the feed's game season.
 │       ├── ui.js              # Shared UI: team logos, colors, count dots, runners diamond
 │       ├── reviews.js         # Challenge & replay review parser (Manager, Crew Chief, ABS)
 │       ├── reviews-feed.js    # All-games Replay Feed logic (diff helpers + page)
+│       ├── feed-log.js        # Persistent per-date feed log (localStorage + optional server)
+│       ├── scoring-log.js     # Persistent per-date Official Scoring log (own namespace, no alerts)
 │       ├── scoreboard.js      # Scoreboard page logic
 │       ├── props.js           # Two-sided hit model, stat cache, Props & Matchup tab
 │       └── game.js            # Game page logic (live "at bat" module, linescore, box, PBP)
@@ -377,7 +381,15 @@ changes) is persistent across the website:
   periodic pull remains the fallback when the stream is unavailable (static
   hosting, no `EventSource`, blocked connection).
 - **Across the website**:
-  - `reviews.html`: renders the All feed and dedicated ✏️ Scoring Changes tab.
+  - `reviews.html`: renders the All feed and dedicated ✏️ Scoring Changes tab, plus a
+    separate persistent **📝 Official Scoring — Pending Rulings & Scoring Changes**
+    section (`assets/js/scoring-log.js`, own `livpbp_scoring_log_<date>` namespace,
+    newest seven dates, up to 1000 rows per date). It is fully separate from the
+    alert feed and its sound: one-way writes, no chime, no notification; rows carry
+    the event's own official timestamp (to the second) and the official wording
+    before/after; the section is restored from `localStorage` before the first
+    poll after a refresh. Persistence is per browser — cross-machine logging would
+    need the optional server or an export step (flagged for review).
   - `game.html`: dedicated **Challenges & Reviews** tab displays official scoring changes
     with full initial-call-to-final-ruling breakdown, and updates the tab badge.
   - `index.html`: scoreboard cards display the `✏️ N Scoring Change(s)` indicator.
@@ -421,7 +433,7 @@ references; it is a validation check, not a deployment workflow.
   (11–14) also work.
 - **Refresh rate:** `LIVE_POLL_MS` / `IDLE_POLL_MS` / `FINAL_POLL_MS` in
   `assets/js/game.js`; `LIVE_POLL_MS` / `IDLE_POLL_MS` / `STATUS_SWEEP_MS` in
-  `assets/js/scoreboard.js`; `LIVE_SCAN_MS` / `IDLE_SCAN_MS` in
+  `assets/js/scoreboard.js`; `LIVE_SCAN_MS` (10 s) / `IDLE_SCAN_MS` (30 s) in
   `assets/js/reviews-feed.js`.
 - **Model inputs:** `LEAGUE`, `REGRESS_BATTER`, `REGRESS_PITCHER`, `MAX_LOGITS`,
   `CLAMP`, `CLAMP_WITH_COUNT` and `COUNT_FACTORS` in `assets/js/props.js`.

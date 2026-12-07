@@ -67,8 +67,10 @@
         isOut: row.from.isOut } : null,
       to: row.to ? { event: row.to.event || '', eventType: row.to.eventType || '',
         isOut: row.to.isOut } : null,
-      batter: row.batter && row.batter.name ? row.batter.name : (row.batter || ''),
-      pitcher: row.pitcher && row.pitcher.name ? row.pitcher.name : '',
+      batter: (row.batter && typeof row.batter === 'object')
+        ? (row.batter.name || '') : (row.batter || ''),
+      pitcher: (row.pitcher && typeof row.pitcher === 'object')
+        ? (row.pitcher.name || '') : (row.pitcher || ''),
       scoreBefore: row.scoreBefore || null,
       scoreActual: row.scoreActual || null,
       note: row.note || '',

@@ -249,6 +249,13 @@ await run('replay feed renders rows, stats, active strip and risk banner', async
   const storedRaw = page.win.localStorage.getItem(storedKey);
   assert.ok(storedRaw, 'feed log must be persisted to localStorage');
   assert.ok(JSON.parse(storedRaw).entries.length >= 2, 'persisted log must hold the scanned rows');
+  // The Official Scoring section persists separately and restores on refresh.
+  const scoringSection = doc.getElementById('scoring-log-body');
+  assert.ok(scoringSection, 'the Official Scoring section must render');
+  assert.match(scoringSection.textContent, /No official scoring events recorded|Official Scorer Ruling Pending|Scoring change/);
+  const scoringRaw = page.win.localStorage.getItem('livpbp_scoring_log_2026-06-01');
+  assert.ok(scoringRaw, 'scoring log must be persisted to localStorage');
+  assert.ok(Array.isArray(JSON.parse(scoringRaw).entries), 'scoring log must hold an entries array');
   assert.deepEqual(page.errors.filter((e) => !/feed-log|static hosting/i.test(e)), [],
     'no unexpected page errors');
   page.win.close();
