@@ -159,13 +159,21 @@
 
   function loadScoringChanges() {
     try {
-      var log = FeedLog.loadDate(currentDate);
       var counts = {};
-      (log.entries || []).forEach(function (row) {
-        if (row && row.category === 'scoring_change') {
+      var seen = {};
+      function addRow(row) {
+        if (!row || !row.id || seen[row.id]) return;
+        if (row.category === 'scoring_change') {
+          seen[row.id] = true;
           counts[row.gamePk] = (counts[row.gamePk] || 0) + 1;
         }
-      });
+      }
+      var log = FeedLog.loadDate(currentDate);
+      (log.entries || []).forEach(addRow);
+      if (typeof ScoringLog !== 'undefined' && ScoringLog) {
+        var slog = ScoringLog.loadDate(currentDate);
+        (slog.entries || []).forEach(addRow);
+      }
       scoringChanges = counts;
     } catch (err) {
       scoringChanges = {};
