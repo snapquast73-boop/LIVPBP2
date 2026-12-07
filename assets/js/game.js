@@ -24,8 +24,9 @@
   var lastSignature = '';
   var lastFeed = null;
   var lastReviews = [];
-  var lastSnap = null;        // previous poll's play snapshot — the only way a
-                              // before-review score counts as observed
+  var lastScoringChanges = [];
+  var lastSnapshot = null;
+  var observedReviewIds = {}; // id -> true once seen live (in progress)
   var started = false;
   var latestRequest = 0;
   var registryReady = Promise.resolve();
@@ -524,9 +525,29 @@
   /* ---------------------------------------------------------------- reviews */
 
   function updateReviewState(feed) {
+    var reviews = Reviews.extractGameReviews(feed);
+    var pending = Reviews.extractPendingRulings(feed);
+    // Observed-live tracking: first seen while in progress => Before score
+    // was observed; first seen already resolved => not observed (hide it).
+    reviews.concat(pending).forEach(function (r) {
+      if (!r || !r.id) return;
+      if (observedReviewIds[r.id] === undefined) {
+        observedReviewIds[r.id] = r.inProgress === true;
+      }
+      r.scoreBeforeObserved = observedReviewIds[r.id] === true;
+    });
+    // Scoring changes for this single game, diffed in memory across polls.
     var snap = Reviews.snapshotPlays(feed);
-    lastReviews = Reviews.extractGameReviews(feed, lastSnap);
-    lastSnap = snap;
+    if (lastSnapshot) {
+      var diff = Reviews.diffSnapshots(lastSnapshot, snap);
+      diff.changes.forEach(function (c) {
+        if (!lastScoringChanges.some(function (x) { return x.id === c.id; })) {
+          lastScoringChanges.push(c);
+        }
+      });
+    }
+    lastSnapshot = snap;
+    lastReviews = reviews.concat(pending, lastScoringChanges);
     var badge = document.getElementById('reviews-tab-count');
     if (badge) {
       badge.textContent = String(lastReviews.length);
@@ -547,15 +568,25 @@
   }
 
   function scoreTracker(entry) {
+    if (entry.category === 'scoring_change') {
+      return '<div class="tracker">' +
+        '<div class="tracker-row"><span class="stat-lbl">Initial call</span><span>' +
+          UI.esc(entry.from && entry.from.event) + '</span></div>' +
+        '<div class="tracker-row"><span class="stat-lbl">Final ruling</span><span>' +
+          UI.esc(entry.to && entry.to.event) + '</span></div>' +
+        '<div class="tracker-row"><span class="stat-lbl">Score after play</span><span>' +
+          UI.esc(((entry.scoreActual && entry.scoreActual.away !== null ? entry.scoreActual.away : '—') + '–' +
+            (entry.scoreActual && entry.scoreActual.home !== null ? entry.scoreActual.home : '—'))) + '</span></div>' +
+        '</div>';
+    }
     var before = entry.scoreBefore || {};
     var actual = entry.scoreActual || {};
     var possible = entry.possibleAfter;
     var rows = [];
-    if (entry.scoreBeforeObserved) {
-      rows.push(
-        '<div class="tracker-row"><span class="stat-lbl">Before review</span><span>' +
-          UI.esc((before.away === null ? '—' : before.away) + '–' +
-            (before.home === null ? '—' : before.home)) + '</span></div>');
+    if (entry.scoreBeforeObserved === true) {
+      rows.push('<div class="tracker-row"><span class="stat-lbl">Before review</span><span>' +
+        UI.esc((before.away === null ? '—' : before.away) + '–' +
+          (before.home === null ? '—' : before.home)) + '</span></div>');
     }
     if (possible) {
       rows.push('<div class="tracker-row"><span class="stat-lbl">Possible after</span><span>' +
@@ -585,10 +616,20 @@
     if (entry.countAfter) {
       challengeBits.push('count after: ' + entry.countAfter.balls + '-' + entry.countAfter.strikes);
     }
+    if (entry.outs !== null && entry.outs !== undefined) {
+      challengeBits.push(entry.outs + ' out' + (entry.outs === 1 ? '' : 's'));
+    }
+    if (entry.batter && entry.batter.name) {
+      challengeBits.push(UI.esc(entry.batter.name + ' vs ' +
+        (entry.pitcher && entry.pitcher.name ? entry.pitcher.name : '')));
+    }
+    var eventTime = entry.eventTimestamp || entry.timestamp;
+    var sourceUrl = UI.feedUrl ? UI.feedUrl(entry.gamePk || gamePk) : '';
     return '<div class="feed-card' + (entry.runsAtRisk ? ' risk' : '') + '">' +
       '<div class="feed-card-head">' +
         '<div><strong>' + UI.esc(entry.label) + '</strong> ' +
-          '<span class="muted">· ' + UI.esc(UI.inningLabel(entry.inning, entry.halfInning)) + '</span></div>' +
+          '<span class="muted">· ' + UI.esc(UI.inningLabel(entry.inning, entry.halfInning)) +
+          (eventTime ? ' · ' + UI.esc(UI.formatTimestamp(eventTime)) : '') + '</span></div>' +
         '<div>' + (entry.runsAtRisk
           ? '<span class="pill pill-risk">⚠️ ' + entry.runsAtRisk + ' run(s) at risk</span> ' : '') +
           '<span class="pill ' + (entry.inProgress ? 'pill-review' : 'pill-final') + '">' +
@@ -598,6 +639,8 @@
       (challengeBits.length ? '<div class="muted small">' + challengeBits.join(' · ') + '</div>' : '') +
       scoreTracker(entry) +
       (entry.counterLine ? '<div class="muted small">' + UI.esc(entry.counterLine) + '</div>' : '') +
+      (sourceUrl ? '<div class="muted small"><a href="' + UI.esc(sourceUrl) +
+        '" target="_blank" rel="noopener">MLB feed</a></div>' : '') +
       '</div>';
   }
 
@@ -605,7 +648,17 @@
     var el = document.getElementById('reviews-wrap');
     if (!el) return;
     var items = lastReviews.slice().sort(function (a, b) {
-      return String(b.timestamp || '').localeCompare(String(a.timestamp || ''));
+      if (typeof FeedLog !== 'undefined' && FeedLog && FeedLog.compareEntriesNewestFirst) {
+        return FeedLog.compareEntriesNewestFirst(a, b);
+      }
+      var ta = Date.parse((a && (a.eventTimestamp || a.timestamp)) || '');
+      var tb = Date.parse((b && (b.eventTimestamp || b.timestamp)) || '');
+      if (Number.isFinite(ta) && Number.isFinite(tb) && tb !== ta) return tb - ta;
+      var cmp = String((b && (b.eventTimestamp || b.timestamp)) || '').localeCompare(String((a && (a.eventTimestamp || a.timestamp)) || ''));
+      if (cmp !== 0) return cmp;
+      var abDiff = Number((b && b.atBatIndex) || 0) - Number((a && a.atBatIndex) || 0);
+      if (abDiff !== 0) return abDiff;
+      return String((b && b.id) || '').localeCompare(String((a && a.id) || ''));
     });
     if (!items.length) {
       el.innerHTML = '<div class="muted">No challenges or reviews in this game.</div>';
@@ -627,7 +680,8 @@
       stats.push('<div class="stat-box"><div class="stat-val">' + byCategory[k] + '</div>' +
         '<div class="stat-lbl">' + UI.esc(k === 'abs' ? 'ABS Challenges' :
           k === 'challenge' ? 'Challenges' : k === 'boundary' ? 'Boundary Calls' :
-          k === 'os_pending' ? 'Scorer Pending' : 'Reviews') + '</div></div>');
+          k === 'os_pending' ? 'Scorer Pending' : k === 'scoring_change' ? 'Scoring Changes' :
+          'Reviews') + '</div></div>');
     });
     if (resolved) {
       stats.push('<div class="stat-box"><div class="stat-val">' +

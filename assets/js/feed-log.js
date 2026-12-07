@@ -58,6 +58,59 @@
     };
   }
 
+  function entryTime(row) {
+    return (row && (row.eventTimestamp || row.timestamp)) || '';
+  }
+
+  function compareEntriesNewestFirst(a, b) {
+    var ta = Date.parse(entryTime(a));
+    var tb = Date.parse(entryTime(b));
+    if (Number.isFinite(ta) && Number.isFinite(tb) && tb !== ta) return tb - ta;
+    if (Number.isFinite(tb) && !Number.isFinite(ta)) return 1;
+    if (Number.isFinite(ta) && !Number.isFinite(tb)) return -1;
+    var cmp = String(entryTime(b)).localeCompare(String(entryTime(a)));
+    if (cmp !== 0) return cmp;
+    var gDiff = Number((b && b.gamePk) || 0) - Number((a && a.gamePk) || 0);
+    if (gDiff !== 0) return gDiff;
+    var abDiff = Number((b && b.atBatIndex) || 0) - Number((a && a.atBatIndex) || 0);
+    if (abDiff !== 0) return abDiff;
+    return String((b && b.id) || '').localeCompare(String((a && a.id) || ''));
+  }
+
+  /**
+   * Merge two rows for the same id: the newest event state wins, but the
+   * "was the Before-review score observed live?" flag is sticky (once true,
+   * always true), the first-seen time is the earliest, and the event time is
+   * the earliest — so a later poll can never move a row up or down the feed.
+   */
+  function mergeRow(prev, next) {
+    var winner = String(entryTime(next)) >= String(entryTime(prev)) ? next : prev;
+    var loser = winner === next ? prev : next;
+    var merged = Object.assign({}, winner);
+    if (prev.scoreBeforeObserved === true || next.scoreBeforeObserved === true) {
+      merged.scoreBeforeObserved = true;
+    }
+    var seenA = Number(prev.firstSeenAt);
+    var seenB = Number(next.firstSeenAt);
+    if (Number.isFinite(seenA) && Number.isFinite(seenB)) {
+      merged.firstSeenAt = Math.min(seenA, seenB);
+    } else if (Number.isFinite(seenA) || Number.isFinite(seenB)) {
+      merged.firstSeenAt = Number.isFinite(seenA) ? seenA : seenB;
+    }
+    var tA = entryTime(prev);
+    var tB = entryTime(next);
+    if (tA && tB && tA !== tB) {
+      var earliest = String(tA) < String(tB) ? tA : tB;
+      merged.eventTimestamp = earliest;
+      merged.timestamp = earliest;
+    } else if (tA || tB) {
+      merged.eventTimestamp = tA || tB;
+      merged.timestamp = tA || tB;
+    }
+    void loser;
+    return merged;
+  }
+
   function normalize(payload, dateStr) {
     if (!payload || typeof payload !== 'object') return emptyLog(dateStr);
     var entries = Array.isArray(payload.entries) ? payload.entries.filter(function (row) {
@@ -70,7 +123,7 @@
       seen[row.id] = true;
       deduped.push(row);
     });
-    deduped.sort(compareEntries);
+    deduped.sort(compareEntriesNewestFirst);
     return {
       v: 1,
       date: dateStr,
@@ -126,18 +179,22 @@
     }
   }
 
-  /** Merge two envelopes idempotently (by entry id, newest timestamp wins). */
+  /** Merge two envelopes idempotently (by entry id, newest event state wins). */
   function mergeLogs(a, b) {
     var base = normalize(a || {}, (a && a.date) || (b && b.date) || '');
     var incoming = normalize(b || {}, base.date);
     var byId = {};
     base.entries.concat(incoming.entries).forEach(function (row) {
       var prev = byId[row.id];
-      if (!prev || String(row.timestamp || '') >= String(prev.timestamp || '')) byId[row.id] = row;
+      if (!prev) {
+        byId[row.id] = row;
+      } else {
+        byId[row.id] = mergeRow(prev, row);
+      }
     });
     var merged = emptyLog(base.date);
     merged.entries = Object.keys(byId).map(function (k) { return byId[k]; });
-    merged.entries.sort(compareEntries);
+    merged.entries.sort(compareEntriesNewestFirst);
     merged.entries = merged.entries.slice(0, MAX_ROWS);
     merged.order = base.order.concat(incoming.order.filter(function (k) {
       return base.order.indexOf(k) === -1;
@@ -265,8 +322,10 @@
     loadDate: loadDate,
     saveDate: saveDate,
     mergeLogs: mergeLogs,
+    mergeRow: mergeRow,
     normalize: normalize,
-    compareEntries: compareEntries,
+    compareEntriesNewestFirst: compareEntriesNewestFirst,
+    entryTime: entryTime,
     subscribe: subscribe,
     probeServer: probeServer,
     isServerAvailable: function () { return serverAvailable === true; },

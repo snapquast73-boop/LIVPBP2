@@ -36,7 +36,7 @@
     </div>
     <div id="date-label" class="date-label"></div>
     <div class="feed-controls">
-      <button id="sound-toggle-btn" class="btn btn-ghost" title="Toggle alert sound — a gentle ~3 second raindrop for every new feed event: challenges, manager challenges, reviews, boundary calls, official-scorer pending rulings, scoring changes and run-at-risk reviews">🔇 Sound Off</button>
+      <button id="sound-toggle-btn" class="btn btn-ghost" title="Toggle alert sound — a gentle ~3-second raindrop chime for every new feed event (challenges, reviews, boundary calls, ABS, official-scorer pending, official scoring changes). Turning it on plays the chime once so you can test it.">🔇 Sound Off</button>
       <button id="notify-toggle-btn" class="btn btn-ghost" title="Toggle desktop notifications for run-at-risk reviews — a popup the moment an active review could take a run off the scoreboard">⚪ Run Alerts Off</button>
       <button id="refresh-btn" class="btn">Refresh</button>
       <span class="countdown" id="countdown" title="Seconds until the next poll"></span>
@@ -57,34 +57,29 @@
 
     <section id="feed-list" class="feed-list" aria-live="polite"></section>
 
-    <details id="scoring-log" class="scoring-log" open>
-      <summary>
-        <span class="scoring-log-title">📝 Official Scoring — Pending Rulings &amp; Scoring Changes</span>
-        <span id="scoring-log-count" class="scoring-log-count"></span>
-        <span class="muted small">persistent log · survives refresh · separate from alerts</span>
-      </summary>
-      <p class="muted small scoring-log-note">
-        At-bats whose official scorer ruling is still pending (hit vs. error vs. fielder’s choice —
-        outcome not final) and plays whose official classification changed between polls
-        (hit → error, single → double, out → hit, …). Captured live from the MLB StatsAPI on every
-        scan and stored per date in this browser (newest seven dates, up to 1000 rows per date), so
-        the log survives refresh and later visits. Times are the event’s own official timestamp, to
-        the second. Kept entirely separate from the alert feed so changes here never disturb it.
-        The StatsAPI payload carries no scoring-change marker, so changes are detected by diffing
-        consecutive observations; a row only exists when both states were observed.
+    <section id="scoring-log-section" class="panel" aria-label="Official Scoring log">
+      <div class="panel-title">✏️ Official Scoring — Pending &amp; Changes (<span id="scoring-log-count">0</span>)</div>
+      <p class="muted small">
+        Separate persistent log for official-scorer pending rulings and official scoring changes.
+        Stored in this browser (30 dates, 500 rows per date) so it survives a refresh, and kept
+        apart from the alert feed so scoring-log writes never disrupt alerting. Every row links
+        its official MLB feed. Sorted by official event time, most recent first.
       </p>
-      <div class="scoring-table-wrap">
-        <table class="linescore-table scoring-log-table">
+      <div class="scoring-log-controls">
+        <button id="scoring-export-btn" class="btn btn-ghost" title="Download this date's scoring log as JSON">⬇ Export JSON</button>
+        <button id="scoring-clear-btn" class="btn btn-ghost" title="Clear this date's scoring log">Clear log</button>
+      </div>
+      <div class="scroll-x">
+        <table class="boxscore-table scoring-table">
           <thead>
-            <tr>
-              <th>Time</th><th>Game</th><th>Inning</th><th>Status</th>
-              <th>Batter</th><th>Official wording</th><th>Score after</th><th></th>
-            </tr>
+            <tr><th>Event time</th><th>Game</th><th>Inning</th><th>Batter vs Pitcher</th><th>Type</th><th>Initial call</th><th>Final ruling</th><th>Score after</th><th>Source</th></tr>
           </thead>
-          <tbody id="scoring-log-body"></tbody>
+          <tbody id="scoring-log-body">
+            <tr><td colspan="9" class="muted">No official-scorer pending rulings or scoring changes observed for this date yet.</td></tr>
+          </tbody>
         </table>
       </div>
-    </details>
+    </section>
 
     <div id="status-line" class="status-line"></div>
   </main>
@@ -153,7 +148,10 @@
       kept, 500 most-recent rows) so a refresh or a later visit restores the feed rows, the
       scoring baselines and the flagged irregularities before the first scan runs; the log holds
       only observed payload data, and anything malformed in it is dropped with a console warning
-      rather than guessed.
+      rather than guessed. Official-scorer pending rulings and official scoring changes are
+      additionally kept in a separate persistent scoring log (30 dates, 500 rows per date) in the
+      ✏️ Official Scoring section above, with per-row MLB feed source links and a JSON export —
+      that log is written independently of the alert feed so scoring updates never disrupt alerting.
       <a href="flagged.html">Flagged for Review</a> — indicators, counters and
       reconstruction notes that need a human check.
       Not affiliated with MLB or MLB Advanced Media.

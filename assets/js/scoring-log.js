@@ -1,89 +1,61 @@
 /* ============================================================================
- * scoring-log.js — dedicated, persistent log for the Official Scorer.
+ * scoring-log.js — separate, persistent log for Official Scoring pending
+ * rulings and Official Scoring Changes.
  *
- * Kept deliberately SEPARATE from the Replay Feed alert system:
- *   - it has its own localStorage namespace (`livpbp_scoring_log_`), so it
- *     shares nothing with the feed log, its snapshots or the alert sound;
- *   - it is written from the same live MLB StatsAPI poll, but the write path
- *     is one-way (rows flow into the log) and a failure here can never block,
- *     reorder or silence the alert feed;
- *   - it never plays a sound and never raises a notification.
+ * This is intentionally separate from the alert feed (FeedLog):
+ *   - its own localStorage prefix (`livpbp_scoring_log_`), so a scoring-log
+ *     write can never corrupt or reorder the alert feed, and vice versa;
+ *   - its own envelope ({ v: 1, date, savedAt, entries }), newest 30 dates
+ *     kept, 500 most-recent rows per date;
+ *   - entries are sorted by official event time (about.endTime/startTime),
+ *     newest first, with the same stable tie-breakers as the feed;
+ *   - every row carries the official game feed URL for manual review.
  *
- * What it records, timestamped to the second, straight from the official feed:
- *   kind "pending" — an at-bat whose official scorer ruling is still pending
- *                    (os_ruling_pending_primary / os_ruling_pending_prior
- *                    event types; the play's outcome is not final until the
- *                    scorer rules);
- *   kind "change"  — an at-bat/play whose official classification changed
- *                    between two observations (hit <-> error <-> FC, …);
- *                    detected by diffing consecutive snapshots in reviews.js.
- *
- * Persistence: one log per date in localStorage (newest seven dates kept, up
- * to 1000 rows per date), so a website refresh restores the full pending /
- * changes history before the first poll runs. Anything malformed is dropped
- * with a console warning rather than guessed. Entries carry the EVENT time in
- * `timestamp` (used for ordering, newest first) and the time the browser
- * logged them in `loggedAt` (kept for audit, never used for ordering).
+ * The Replay Feed dual-writes scoring entries here (inside try/catch, so a
+ * scoring-log failure never breaks the alert scan) and renders them in the
+ * dedicated "Official Scoring — Pending & Changes" section. The log survives
+ * a page refresh because it lives in localStorage; on GitHub Pages there is
+ * no server layer (server.mjs does not run there), and this module fails open
+ * the same way FeedLog does.
  * ==========================================================================*/
 (function (global) {
   'use strict';
 
   var PREFIX = 'livpbp_scoring_log_';
-  var MAX_DATES = 7;
-  var MAX_ROWS = 1000;
+  var MAX_DATES = 30;
+  var MAX_ROWS = 500;
 
-  function compareEntries(a, b) {
-    var ta = String((a && a.timestamp) || '');
-    var tb = String((b && b.timestamp) || '');
-    if (ta !== tb) return tb.localeCompare(ta);
-    var ga = String((a && a.gamePk) || '');
-    var gb = String((b && b.gamePk) || '');
-    if (ga !== gb) return ga.localeCompare(gb);
-    var ia = a && typeof a.atBatIndex === 'number' ? a.atBatIndex : null;
-    var ib = b && typeof b.atBatIndex === 'number' ? b.atBatIndex : null;
-    if (ia !== ib) {
-      if (ia === null) return 1;
-      if (ib === null) return -1;
-      return ib - ia;
-    }
-    return String((a && a.id) || '').localeCompare(String((b && b.id) || ''));
+  function isScoringEntry(row) {
+    return row && (row.category === 'os_pending' || row.category === 'scoring_change');
   }
 
-  /** Whitelist of fields kept per entry — bounds storage and payload risk. */
-  function slim(row, kind) {
-    return {
-      id: row.id,
-      kind: kind,
-      category: row.category,
-      gamePk: row.gamePk,
-      awayAbbr: row.awayAbbr || '',
-      homeAbbr: row.homeAbbr || '',
-      inning: row.inning,
-      halfInning: row.halfInning,
-      atBatIndex: typeof row.atBatIndex === 'number' ? row.atBatIndex : null,
-      label: row.label || '',
-      description: row.description || row.reason || '',
-      from: row.from ? { event: row.from.event || '', eventType: row.from.eventType || '',
-        isOut: row.from.isOut } : null,
-      to: row.to ? { event: row.to.event || '', eventType: row.to.eventType || '',
-        isOut: row.to.isOut } : null,
-      batter: (row.batter && typeof row.batter === 'object')
-        ? (row.batter.name || '') : (row.batter || ''),
-      pitcher: (row.pitcher && typeof row.pitcher === 'object')
-        ? (row.pitcher.name || '') : (row.pitcher || ''),
-      scoreBefore: row.scoreBefore || null,
-      scoreActual: row.scoreActual || null,
-      note: row.note || '',
-      timestamp: row.timestamp || '',
-      loggedAt: row.loggedAt || new Date().toISOString(),
-    };
+  function entryTime(row) {
+    return (row && (row.eventTimestamp || row.timestamp)) || '';
+  }
+
+  function compareNewestFirst(a, b) {
+    var ta = Date.parse(entryTime(a));
+    var tb = Date.parse(entryTime(b));
+    if (Number.isFinite(ta) && Number.isFinite(tb) && tb !== ta) return tb - ta;
+    if (Number.isFinite(tb) && !Number.isFinite(ta)) return 1;
+    if (Number.isFinite(ta) && !Number.isFinite(tb)) return -1;
+    var cmp = String(entryTime(b)).localeCompare(String(entryTime(a)));
+    if (cmp !== 0) return cmp;
+    var gDiff = Number((b && b.gamePk) || 0) - Number((a && a.gamePk) || 0);
+    if (gDiff !== 0) return gDiff;
+    var abDiff = Number((b && b.atBatIndex) || 0) - Number((a && a.atBatIndex) || 0);
+    if (abDiff !== 0) return abDiff;
+    return String((b && b.id) || '').localeCompare(String((a && a.id) || ''));
+  }
+
+  function emptyLog(dateStr) {
+    return { v: 1, date: dateStr, savedAt: Date.now(), entries: [] };
   }
 
   function normalize(payload, dateStr) {
     if (!payload || typeof payload !== 'object') return emptyLog(dateStr);
     var entries = Array.isArray(payload.entries) ? payload.entries.filter(function (row) {
-      return row && typeof row === 'object' && typeof row.id === 'string' &&
-        (row.kind === 'pending' || row.kind === 'change');
+      return row && typeof row === 'object' && typeof row.id === 'string' && isScoringEntry(row);
     }) : [];
     var seen = {};
     var deduped = [];
@@ -92,7 +64,7 @@
       seen[row.id] = true;
       deduped.push(row);
     });
-    deduped.sort(compareEntries);
+    deduped.sort(compareNewestFirst);
     return {
       v: 1,
       date: dateStr,
@@ -101,18 +73,19 @@
     };
   }
 
-  function emptyLog(dateStr) {
-    return { v: 1, date: dateStr, savedAt: Date.now(), entries: [] };
-  }
-
   function readLocal(dateStr) {
     try {
       var raw = localStorage.getItem(PREFIX + dateStr);
-      if (!raw) return emptyLog(dateStr);
-      return normalize(JSON.parse(raw), dateStr);
+      if (!raw) return null;
+      var parsed = JSON.parse(raw);
+      if (!parsed || !Array.isArray(parsed.entries)) {
+        console.warn('ScoringLog: malformed log for', dateStr, '— dropped');
+        return null;
+      }
+      return normalize(parsed, dateStr);
     } catch (err) {
-      console.warn('ScoringLog: malformed log for', dateStr, '— dropped', err);
-      return emptyLog(dateStr);
+      console.warn('ScoringLog: failed to parse log for', dateStr, err);
+      return null;
     }
   }
 
@@ -134,42 +107,57 @@
         var k = localStorage.key(i);
         if (k && k.indexOf(PREFIX) === 0) keys.push(k);
       }
-      keys.sort();
-      while (keys.length > MAX_DATES) {
-        localStorage.removeItem(keys.shift());
-      }
-    } catch (err) { /* localStorage unavailable — nothing to prune */ }
+      keys.sort().reverse();
+      keys.slice(MAX_DATES).forEach(function (k) { localStorage.removeItem(k); });
+    } catch (err) {
+      console.warn('ScoringLog: prune failed', err);
+    }
   }
 
-  function load(dateStr) {
-    return readLocal(dateStr);
-  }
-
-  /** Merge new pending/change rows into the persistent log. Returns the log. */
-  function record(dateStr, rows) {
-    var log = readLocal(dateStr);
+  /** Merge two scoring envelopes idempotently (by entry id, newest wins). */
+  function mergeLogs(a, b) {
+    var base = normalize(a || {}, (a && a.date) || (b && b.date) || '');
+    var incoming = normalize(b || {}, base.date);
     var byId = {};
-    log.entries.forEach(function (row) { byId[row.id] = row; });
-    (rows || []).forEach(function (row) {
-      if (!row || !row.id) return;
-      var kind = row.category === 'os_pending' ? 'pending'
-        : (row.category === 'scoring_change' ? 'change' : null);
-      if (!kind) return;
-      // First observation wins for the event fields; loggedAt refreshes.
-      if (!byId[row.id]) byId[row.id] = slim(row, kind);
+    base.entries.concat(incoming.entries).forEach(function (row) {
+      var prev = byId[row.id];
+      if (!prev || String(entryTime(row)) >= String(entryTime(prev))) byId[row.id] = row;
     });
-    log.entries = Object.keys(byId).map(function (k) { return byId[k]; });
-    log.entries.sort(compareEntries);
-    if (log.entries.length > MAX_ROWS) log.entries = log.entries.slice(0, MAX_ROWS);
-    log.savedAt = Date.now();
-    writeLocal(log);
-    return log;
+    var merged = emptyLog(base.date);
+    merged.entries = Object.keys(byId).map(function (k) { return byId[k]; });
+    merged.entries.sort(compareNewestFirst);
+    merged.entries = merged.entries.slice(0, MAX_ROWS);
+    merged.savedAt = Date.now();
+    return merged;
+  }
+
+  function loadDate(dateStr) {
+    return readLocal(dateStr) || emptyLog(dateStr);
+  }
+
+  function saveDate(dateStr, log) {
+    var envelope = normalize(log, dateStr);
+    envelope.savedAt = Date.now();
+    writeLocal(envelope);
+    return envelope;
+  }
+
+  /** Official feed URL for a game — the per-row source link. */
+  function feedUrl(gamePk) {
+    if (gamePk === undefined || gamePk === null || gamePk === '') return '';
+    return 'https://statsapi.mlb.com/api/v1.1/game/' + encodeURIComponent(gamePk) + '/feed/live';
   }
 
   global.ScoringLog = {
-    load: load,
-    record: record,
-    compareEntries: compareEntries,
+    loadDate: loadDate,
+    saveDate: saveDate,
+    mergeLogs: mergeLogs,
+    normalize: normalize,
+    isScoringEntry: isScoringEntry,
+    compareNewestFirst: compareNewestFirst,
+    feedUrl: feedUrl,
+    PREFIX: PREFIX,
     MAX_ROWS: MAX_ROWS,
+    MAX_DATES: MAX_DATES,
   };
-})(typeof window !== 'undefined' ? window : this);
+})(window);

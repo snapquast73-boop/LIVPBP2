@@ -38,11 +38,15 @@ all is an open question that this code cannot answer. It is listed on
 
 | Surface | Cadence (code constant) | Requests |
 | --- | --- | --- |
-| `index.html` scoreboard | full hydrated schedule every **20 s** while any game is live, every **60 s** otherwise (`LIVE_POLL_MS`, `IDLE_POLL_MS` in `assets/js/scoreboard.js`) | 1 |
+| `index.html` scoreboard | full hydrated schedule every **10 s** while any game is live, every **30 s** otherwise (`LIVE_POLL_MS`, `IDLE_POLL_MS` in `assets/js/scoreboard.js`) | 1 |
 | `index.html` status sweep | lean `fields`-projected schedule every **5 s** while live (`STATUS_SWEEP_MS`) | 1 |
 | `game.html` live game | full feed every **3 s** (`LIVE_POLL_MS` in `assets/js/game.js`); **30 s** for preview/final games | 1 |
-| `reviews.html` Replay Feed | one schedule + one `fields`-projected feed per non-Preview game, every **10 s** while live, **30 s** otherwise (`LIVE_SCAN_MS`, `IDLE_SCAN_MS` in `assets/js/reviews-feed.js`, 2026-12-07) | 1 + N |
+| `reviews.html` Replay Feed | one schedule + one `fields`-projected feed per non-Preview game, every **10 s** while live, **30 s** otherwise (`LIVE_SCAN_MS`, `IDLE_SCAN_MS` in `assets/js/reviews-feed.js`) | 1 + N |
+| `reviews.html` status sweep | lean `fields`-projected schedule every **5 s** (`STATUS_SWEEP_MS`); a newly-appearing review status triggers an immediate full scan instead of waiting for the next 10 s tick | 1 |
 | Player stats (hit forecast) | only when a live at-bat card or the Props tab is on screen; responses cached 10 min in memory | 3 per batter/pitcher pair |
+
+The status line on the Replay Feed reports the measured scan duration
+(`Scanned N game(s) in Xms`) so latency is visible, not guessed.
 
 Additional guards:
 
