@@ -545,7 +545,8 @@
           ? UI.esc(e.awayAbbr) + ' @ ' + UI.esc(e.homeAbbr)
           : 'Game ' + UI.esc(e.gamePk === undefined || e.gamePk === null ? '?' : e.gamePk)) + '</strong>' +
           '<span class="muted"> · ' + UI.esc(UI.inningLabel(e.inning, e.halfInning)) + ' · ' +
-          UI.esc(e.label || '') + '</span></div>' +
+          UI.esc(e.label || '') +
+          (e.timestamp ? ' · ' + UI.esc(UI.formatTime(e.timestamp)) : '') + '</span></div>' +
         '<div>' + (e.runsAtRisk > 0
           ? '<span class="pill pill-risk">⚠️ ' + e.runsAtRisk + ' run(s) at risk</span> ' : '') +
           '<span class="pill ' + (e.inProgress ? 'pill-review' : 'pill-final') + '">' +
@@ -566,7 +567,18 @@
     var el = document.getElementById('feed-list');
     if (!el) return;
     var rows = allEntries().filter(matchesTab).sort(function (a, b) {
-      return String(b.timestamp || '').localeCompare(String(a.timestamp || ''));
+      var ta = Date.parse((a && a.timestamp) || '');
+      var tb = Date.parse((b && b.timestamp) || '');
+      if (Number.isFinite(ta) && Number.isFinite(tb) && tb !== ta) return tb - ta;
+      if (Number.isFinite(tb) && !Number.isFinite(ta)) return 1;
+      if (Number.isFinite(ta) && !Number.isFinite(tb)) return -1;
+      var cmp = String((b && b.timestamp) || '').localeCompare(String((a && a.timestamp) || ''));
+      if (cmp !== 0) return cmp;
+      var gDiff = Number((b && b.gamePk) || 0) - Number((a && a.gamePk) || 0);
+      if (gDiff !== 0) return gDiff;
+      var abDiff = Number((b && b.atBatIndex) || 0) - Number((a && a.atBatIndex) || 0);
+      if (abDiff !== 0) return abDiff;
+      return String((b && b.id) || '').localeCompare(String((a && a.id) || ''));
     });
     if (!rows.length) {
       // An off-day (or the off-season) is not a filter miss: say so, the way
