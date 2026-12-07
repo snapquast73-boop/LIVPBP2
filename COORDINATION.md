@@ -625,3 +625,5 @@ scoring-changes log. No new endpoint; no inferred values — unverifiable items 
 vs code (no window implemented — decision requested); alert-sound pleasantness needs a human listening
 check; carried-forward items (upstream 404, `challengeTeamId` semantics, forecast coefficients, CDN
 500s, “call stands” wording, deployment permission). None block the merge.
+
+**Integration and deployment:** [PR #48](https://github.com/snapquast73-boop/LIVPBP2/pull/48) merged on 2026-12-07 as `3d52296493edfdb1412d558b65e751c03bd4f65e`; its GitHub verify check passed. GitHub Pages reported the build for that merge commit as `built`, with no reported build error. Site: https://snapquast73-boop.github.io/LIVPBP2/ . The Pages build status is confirmation from GitHub, not an independent browser or live-game latency test.
