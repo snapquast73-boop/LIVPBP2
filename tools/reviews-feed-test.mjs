@@ -2,6 +2,7 @@
  * merge helpers (assets/js/feed-log.js + assets/js/reviews.js).
  * Run: node tools/reviews-feed-test.mjs */
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { createSandbox, loadScripts, readFixture } from './lib/browser-env.mjs';
 
 let passed = 0;
@@ -100,6 +101,44 @@ check('snapshots from one game do not collide with another game', () => {
   assert.equal(Object.keys(store).length, 2);
   const diff = Reviews.diffSnapshots(store['555'], snapB);
   assert.equal(diff.changes.length, 0);
+});
+
+/* Latency is a product requirement, not an implementation detail: the report
+ * asked for the fastest possible alert on a ruling (Stands / Confirmed /
+ * Overturned, a pending ruling, a scoring change). The lean status sweep only
+ * fires when a game *enters* a review status, so the outcome can only be
+ * caught by the full scan — which is why a review in progress must poll faster
+ * than a live game, and both must be faster than the idle slate. These checks
+ * read the shipped constants so the cadence cannot silently regress. */
+check('the Replay Feed polls faster during a live review than on an idle slate', () => {
+  const src = readFileSync(new URL('../assets/js/reviews-feed.js', import.meta.url), 'utf8');
+  const num = (name) => {
+    const m = src.match(new RegExp('var ' + name + '\\s*=\\s*(\\d+)'));
+    assert.ok(m, name + ' is missing from reviews-feed.js');
+    return Number(m[1]);
+  };
+  const live = num('LIVE_SCAN_MS');
+  const fast = num('FAST_SCAN_MS');
+  const idle = num('IDLE_SCAN_MS');
+  const sweep = num('STATUS_SWEEP_MS');
+  assert.ok(fast <= 3000, 'a review under way must poll at most every 3 s (got ' + fast + ' ms)');
+  assert.ok(live <= 5000, 'a live game must poll at least every 5 s (got ' + live + ' ms)');
+  assert.ok(fast < live && live < idle,
+    'cadence must tighten under review and relax when idle (fast ' + fast +
+    ' < live ' + live + ' < idle ' + idle + ')');
+  assert.ok(sweep <= 5000, 'the status sweep must stay at most 5 s (got ' + sweep + ' ms)');
+  assert.ok(src.includes("underReview ? FAST_SCAN_MS : LIVE_SCAN_MS"),
+    'the under-review boost must be wired into scheduleNextScan');
+});
+
+/* A ~3 s chime with a shorter cooldown would let the second alert overlap the
+ * first and turn two events into one muddy sound. */
+check('the alert cooldown is at least as long as the ~3 s chime', () => {
+  const src = readFileSync(new URL('../assets/js/reviews-feed.js', import.meta.url), 'utf8');
+  const m = src.match(/var SOUND_COOLDOWN_MS\s*=\s*(\d+)/);
+  assert.ok(m, 'SOUND_COOLDOWN_MS is missing from reviews-feed.js');
+  assert.ok(Number(m[1]) >= 3000,
+    'SOUND_COOLDOWN_MS must be >= 3000 ms so chimes do not overlap (got ' + m[1] + ')');
 });
 
 console.log('\nreviews-feed-test: ' + passed + ' checks passed');

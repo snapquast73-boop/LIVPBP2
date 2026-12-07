@@ -1102,6 +1102,64 @@
       </p>
     </section>
 
+    <section class="panel" id="verification-40579445">
+      <div class="panel-title">16 · Alert latency during a live review, and chime spacing (session 40579445, 2026-12-07)</div>
+      <p class="muted">
+        Session 01b2ae54 (§15) implemented the Alert Updates notes; this session started the same task from
+        the same report in parallel, so after rebasing onto <code>main</code> it kept that merged
+        implementation and contributed only the one gap it could still measure: the time between a ruling
+        being published by MLB and the alert appearing here. Nothing from §15 was reverted or duplicated.
+      </p>
+      <div class="scroll-x">
+        <table class="boxscore-table">
+          <thead>
+            <tr><th>Item</th><th>Status</th><th>Finding</th><th>Official source</th></tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Detection latency for the ruling itself (Stands / Confirmed / Overturned, pending ruling, scoring change)</td>
+              <td><span class="chip chip-up">Fixed</span></td>
+              <td>The 5&nbsp;s status sweep only fires when a game <em>enters</em> a review status, so it can
+              announce the start of a challenge but not its outcome — a resolved review leaves the review
+              status, leaving nothing fresh for the sweep to compare. The full all-games scan is therefore the
+              only path that can see a ruling, and it ran every 10&nbsp;s. It now runs every <strong>5&nbsp;s</strong>
+              while any game is live and every <strong>3&nbsp;s</strong> while a review is actually under way
+              (<code>FAST_SCAN_MS</code>, chosen by <code>scheduleNextScan</code> from the in-progress rows), so
+              the worst case from official publication to on-screen alert drops accordingly. Idle slates stay at
+              30&nbsp;s, and the API's HTTP 429 quiet period still stops every timer. Cadence is pinned by two
+              checks (one in <code>tools/reviews-feed-test.mjs</code>, one in <code>tools/scoring-log-test.mjs</code>)
+              so it cannot silently regress.</td>
+              <td><a href="https://statsapi.mlb.com/api/v1/schedule?sportId=1&amp;date=2026-06-01&amp;fields=dates,games,gamePk,status,abstractGameState,statusCode,flags,inReview" target="_blank" rel="noopener">statsapi.mlb.com schedule status projection (what the sweep reads)</a></td>
+            </tr>
+            <tr>
+              <td>Alert chime spacing</td>
+              <td><span class="chip chip-up">Fixed</span></td>
+              <td>The chime is ~3&nbsp;s; the cooldown between chimes was 2.5&nbsp;s, so two events close together
+              started the second sound on top of the first. Cooldown is now
+              <strong>3.5&nbsp;s</strong>, which keeps two quick events audible as two distinct sounds rather
+              than one muddled one. Toggling Sound on still plays the chime once immediately as the test.</td>
+              <td><a href="https://statsapi.mlb.com/api/v1.1/game/825078/feed/live?fields=liveData,plays,allPlays,atBatIndex,playEvents,index,isPitch,pitchNumber,reviewDetails,reviewType,isOverturned,inProgress" target="_blank" rel="noopener">statsapi.mlb.com 825078 (back-to-back ABS reviews)</a></td>
+            </tr>
+            <tr>
+              <td>No push channel for rulings or scoring changes</td>
+              <td class="warn">⚑ Flagged (upstream limit)</td>
+              <td>MLB publishes no websocket/push channel for the public feed, and no dedicated
+              “scoring change” event: a scoring change is only visible as a reclassification of an already
+              completed play, which the site detects by diffing official descriptions between polls. Polling
+              is therefore the fastest possible capture, not an instant push — stated here rather than implied.
+              Any row whose before/after wording could not both be captured is left blank instead of filled in.</td>
+              <td><a href="https://www.mlb.com/official-information/scoring-changes" target="_blank" rel="noopener">MLB official scoring changes</a></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="muted">
+        Checks on the merged tree: <code>node --check</code> clean; review-test 16/16, hit-model-test 23/23,
+        reviews-feed-test 8/8, scoring-log-test 10/10, feed-fields-test 9/9, page-render-test 8 pages/0 failed,
+        empty-state-test 3/3, link-check clean, check-local-links clean.
+      </p>
+    </section>
+
 <footer class="site-footer">
       <p>
         Unofficial fan project. Not affiliated with MLB or MLB Advanced Media.

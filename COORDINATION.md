@@ -3,6 +3,7 @@
 ## Active Sessions
 | Task | Status | Session ID | Branch | File Scope | Notes |
 | --- | --- | --- | --- | --- | --- |
+| Alert Updates: replay-feed cadence during a live review (5 s live / 3 s under review), chime cooldown 3.5 s, regression checks, Flagged §16 + verification-report §11 | done | 40579445 | arena/40579445-livpbp2 | `assets/js/reviews-feed.js` (cadence + cooldown constants and the under-review boost only), `tools/reviews-feed-test.mjs` (two cadence/cooldown checks), `tools/scoring-log-test.mjs` (cadence assertion made an ordering, not a literal), `docs/api-compliance.md` (budget row), `docs/verification-report.md` (append-only §11), `README.md` (cadence wording), `flagged.html` (append-only §16), `COORDINATION.md` (this row + record) | Claimed 2026-12-07 UTC onto `6e5b0a8`. **Superseded on the main body of the report** by sessions 3c8bf461 (PR #47) and 01b2ae54 (PR #48), which merged first; their implementation is what is live and this session kept it unchanged. Only the measurable remaining gap was closed (see the record below). Does NOT touch `server.mjs`, `assets/js/api.js`, `assets/js/props.js`, `index.html`, `game.html`, `.github/workflows/**`. |
 | MLB Live PBP Alert Updates: remove tracker bloat, hide unobserved Before-review scores, event-time timestamps + stable newest-first sort, faster latency (feed scan + status sweep), 3s raindrop alert sound for all feed events with toggle test, full live-state capture (score/pitch/outs/batter/pitcher to the second), separate persistent Official Scoring pending/changes log section, line-by-line verification with source links, Flagged page + PR/merge/Pages confirm | done | 01b2ae54 | arena/01b2ae54-livpbp2 | `assets/js/reviews.js`, `assets/js/feed-log.js`, `assets/js/scoring-log.js` (new), `assets/js/reviews-feed.js`, `assets/js/game.js`, `assets/js/scoreboard.js`, `assets/js/ui.js`, `assets/css/style.css`, `reviews.html`, `tools/scoring-log-test.mjs` (new), `package.json`, `docs/scoring-changes.md`, `docs/api-compliance.md`, `docs/verification-report.md`, `README.md`, `flagged.html` (append-only new section), `COORDINATION.md` (this claim + records) | Claimed 2026-12-07 UTC onto `4b6da3d` (PR #47 already fixed stable sort + pitch-event timestamps; this session builds on it, no duplicate). Takeover note: 0fe4f4b5 `in progress` claim is 15 days stale with no commits on `main` since 2026-11-22, so per board rules this session takes over overlapping docs/README/flagged appends; 0fe4f4b5's props.js/hit-model scope is NOT touched. Does NOT touch `server.mjs`, `assets/js/api.js`, `assets/js/props.js`, `.github/workflows/**`, `index.html`, `game.html`. Completed 2026-12-07 UTC; completion record below. |
 | --- | --- | --- | --- | --- | --- |
 | Post-PR #37/#38/#41/#42/#44 line-by-line verification of the live deploy vs official StatsAPI; independent verification evidence for the vsPlayer two-type shape, pitch-review binding, count faithfulness and challenger corroboration (two concurrent duplicate fixes — 3615863d `careerVsPitcher`, d7b326b4 server envelope — kept their merged versions, this session's duplicates dropped in rebase, nothing theirs discarded); one order-independence regression check kept; publish remaining unverified claims on the Flagged page; final integration (PR + merge + Pages confirm) | done | 26686e12 | arena/26686e12-livpbp2 | `tools/hit-model-test.mjs` (one order-independence regression check on `careerVsPitcher` ONLY), `tools/server-test.mjs` (one retired-envelope-shape check ONLY), `docs/verification-report.md` (test-count references ONLY), `README.md` (test-count reference ONLY), `flagged.html` (append-only new section 14), `COORDINATION.md` (this claim + records) | Claimed 2026-11-22 ~02:0x UTC onto `564da5c`, rebased through `8a9427f`. Scope history: (1) `server.mjs` + `tools/reviews-feed-test.mjs` were claimed after this session independently reproduced the feed-log envelope defect (second POST answered entriesCount 0, irregularity POSTs HTTP 500) — superseded and dropped at rebase because d7b326b4 had already merged the same fix (PR #42) plus `tools/server-test.mjs`; (2) `assets/js/props.js` vsPlayer fix dropped likewise — 3615863d merged `careerVsPitcher` (PR #41); (3) README endpoint status cells not needed — 3615863d updated the same rows with equivalent fetches. What remains this session's: the independent official-source verification set (links in the record below), the order-independence check, retired-envelope test coverage, test-count sync, and `flagged.html` §14 (unique items only — duplicated findings folded into §12/§13). |
@@ -627,3 +628,42 @@ check; carried-forward items (upstream 404, `challengeTeamId` semantics, forecas
 500s, “call stands” wording, deployment permission). None block the merge.
 
 **Integration and deployment:** [PR #48](https://github.com/snapquast73-boop/LIVPBP2/pull/48) merged on 2026-12-07 as `3d52296493edfdb1412d558b65e751c03bd4f65e`; its GitHub verify check passed. GitHub Pages reported the build for that merge commit as `built`, with no reported build error. Site: https://snapquast73-boop.github.io/LIVPBP2/ . The Pages build status is confirmation from GitHub, not an independent browser or live-game latency test.
+
+## Session 40579445 — record (2026-12-07)
+
+**Claim and duplicate resolution.** Claimed the Alert Updates task on `6e5b0a8` and built a full
+implementation (event-time ordering with provenance tiebreaks, separate scoring-log store, bloat removal,
+3 s chime, faster polling, a new `tools/feed-order-test.mjs`, `flagged.html` §15, verification §10).
+While it was in flight, `git pull --rebase` conflicted four times because **PR #47 (session 3c8bf461)** and
+then **PR #48 (session 01b2ae54)** merged the same report first. Resolution: the **merged implementation in
+`main` was kept unchanged** — nothing from 3c8bf461 or 01b2ae54 was reverted, overwritten or duplicated — and
+this branch was reset onto `main` (`3d52296`) to carry only the delta that was still missing. The duplicate
+files (`feed-log.js`, `reviews.js`, `game.js`, `ui.js`, the second scoring-log module, the duplicate
+`flagged.html` section) were dropped rather than re-applied.
+
+**What this session adds on top of `main`:**
+
+1. **Ruling latency.** The lean 5 s status sweep only detects a game *entering* a review status; a ruling
+   (Stands / Confirmed / Overturned) sends the game back out of it, so the sweep has nothing to compare and
+   only the full scan can see it — which ran every 10 s. `scheduleNextScan` now uses **5 s** while any game is
+   live and **3 s** while a review is actually under way (`FAST_SCAN_MS`), 30 s idle. HTTP 429 quiet periods
+   still stop every timer.
+2. **Chime spacing.** The chime is ~3 s and the cooldown was 2.5 s, so back-to-back events overlapped;
+   cooldown is now **3.5 s**.
+3. **Regression pinning.** Two checks in `tools/reviews-feed-test.mjs` (fast < live < idle, sweep ≤ 5 s,
+   under-review boost wired; cooldown ≥ 3 s) and `tools/scoring-log-test.mjs`'s hard-coded `LIVE_SCAN_MS =
+   10000` assertion rewritten as an ordering so the cadence can be tightened again without false failures.
+4. **Documentation.** `docs/api-compliance.md` budget row, `README.md` cadence wording,
+   `flagged.html` §16 and `docs/verification-report.md` §11.
+
+**Official sources re-fetched 2026-12-07** (linked from §16 / §11):
+`GET /api/v1/schedule?sportId=1&date=2026-06-01&fields=…status,flags,inReview` (what the sweep reads) and
+`GET /api/v1.1/game/{824027,825078}/feed/live?fields=…playEvents,endTime,reviewDetails…` (what the scan reads).
+
+**Checks on this tree:** `node --check` clean; review-test 16/16, hit-model-test 23/23,
+reviews-feed-test 8/8, scoring-log-test 10/10, feed-fields-test 9/9, page-render-test 8 pages/0 failed,
+empty-state-test 3/3, server-test 6/6, link-check clean, check-local-links clean.
+
+**Flagged (non-blocking, `flagged.html` §16):** no push channel exists for the public feed, so ruling
+latency is bounded below by the poll interval; scoring changes remain poll-diff detections. Carry-forward
+items from §2/§10/§12/§15 are unchanged.
