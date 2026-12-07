@@ -143,7 +143,15 @@ check('feed UI has no raw payload bloat and hides unobserved Before scores', () 
   assert.equal(src.includes("'code ' + e.reviewType"), false, 'raw reviewType code must not render');
   assert.equal(src.includes('e.challengeTeamId'), false, 'undocumented ID must not render');
   assert.ok(src.includes('scoreBeforeObserved === true'), 'Before row must be gated on observed');
-  assert.ok(src.includes('LIVE_SCAN_MS = 10000'), 'live scan must be 10s');
+  // Cadence tightened after this pass: 5 s live, 3 s while a review is under
+  // way (the sweep only fires when a game *enters* a review, so the ruling is
+  // only visible to the full scan), 30 s idle. Pinned as an ordering, not a
+  // literal, so it can be tightened again without rewriting this check.
+  const live = Number((src.match(/var LIVE_SCAN_MS\s*=\s*(\d+)/) || [])[1]);
+  const fast = Number((src.match(/var FAST_SCAN_MS\s*=\s*(\d+)/) || [])[1]);
+  const idle = Number((src.match(/var IDLE_SCAN_MS\s*=\s*(\d+)/) || [])[1]);
+  assert.ok(fast > 0 && fast < live && live < idle,
+    'review-under-way scan must be faster than live, which must be faster than idle');
   assert.ok(src.includes('STATUS_SWEEP_MS = 5000'), 'status sweep must be 5s');
   assert.ok(src.includes("row.category !== 'irregularity'"), 'every feed event chimes except irregularities');
   assert.ok(src.includes('1.25 + i * 0.25'), 'chime must be the ~3s raindrop (bloom at 1.25s)');

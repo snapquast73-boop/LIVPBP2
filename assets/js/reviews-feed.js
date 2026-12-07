@@ -17,16 +17,24 @@
 (function (global) {
   'use strict';
 
-  // Fastest safe cadence: the full all-games scan runs every 10 s while any
-  // game is live (was 20 s), and a lean status sweep every 5 s triggers an
-  // immediate scan the moment a new review appears — so detection latency is
-  // ~5 s without fetching every game's feed every 5 s. Idle (no live games)
-  // is 30 s. The game page polls a single feed every 3 s. All three respect
-  // the API's HTTP 429 quiet period (see api.js).
-  var LIVE_SCAN_MS = 10000;
+  // Fastest safe cadence. The lean status sweep runs every 5 s and triggers an
+  // immediate scan the moment a game *enters* a review — that covers the start
+  // of a challenge or review. The full all-games scan then runs every 5 s while
+  // any game is live, and every 3 s while a review is actually under way
+  // (FAST_SCAN_MS), which is what catches the ruling itself (Stands /
+  // Confirmed / Overturned, an official-scorer pending ruling or a scoring
+  // change) — a resolved review leaves the review status, so the sweep has
+  // nothing fresh to announce and only the full scan can see the outcome.
+  // Idle (no live games) is 30 s. The game page polls a single feed every 3 s.
+  // All of them respect the API's HTTP 429 quiet period (see api.js), so a
+  // host that asks us to slow down stops every timer.
+  var LIVE_SCAN_MS = 5000;
+  var FAST_SCAN_MS = 3000;
   var IDLE_SCAN_MS = 30000;
   var STATUS_SWEEP_MS = 5000;
-  var SOUND_COOLDOWN_MS = 2500;
+  // The chime itself is ~3 s; a shorter cooldown would let a second alert start
+  // on top of the first and turn two events into one muddy sound.
+  var SOUND_COOLDOWN_MS = 3500;
 
   // NOTE: the `fields` projection is leaf-name based. Naming `reviewDetails` alone
   // returns `"reviewDetails": {}` — the object arrives empty and every row collapses
@@ -259,7 +267,12 @@
     var live = (games || []).some(function (g) {
       return g.status && g.status.abstractGameState === 'Live';
     });
-    var delay = live ? LIVE_SCAN_MS : IDLE_SCAN_MS;
+    // A review in progress is the one moment where seconds matter most: the
+    // ruling is what the alert is for. Poll faster until it resolves.
+    var underReview = ((log && log.entries) || []).some(function (e) {
+      return e && e.inProgress === true;
+    });
+    var delay = !live ? IDLE_SCAN_MS : (underReview ? FAST_SCAN_MS : LIVE_SCAN_MS);
     countdown = Math.round(delay / 1000);
     paintCountdown();
     ticker = setInterval(function () {
