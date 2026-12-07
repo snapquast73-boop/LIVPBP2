@@ -41,7 +41,7 @@ all is an open question that this code cannot answer. It is listed on
 | `index.html` scoreboard | full hydrated schedule every **20 s** while any game is live, every **60 s** otherwise (`LIVE_POLL_MS`, `IDLE_POLL_MS` in `assets/js/scoreboard.js`) | 1 |
 | `index.html` status sweep | lean `fields`-projected schedule every **5 s** while live (`STATUS_SWEEP_MS`) | 1 |
 | `game.html` live game | full feed every **3 s** (`LIVE_POLL_MS` in `assets/js/game.js`); **30 s** for preview/final games | 1 |
-| `reviews.html` Replay Feed | one schedule + one `fields`-projected feed per non-Preview game, every **20 s** while live, **60 s** otherwise | 1 + N |
+| `reviews.html` Replay Feed | one schedule + one `fields`-projected feed per non-Preview game, every **10 s** while live, **30 s** otherwise (`LIVE_SCAN_MS`, `IDLE_SCAN_MS` in `assets/js/reviews-feed.js`, 2026-12-07) | 1 + N |
 | Player stats (hit forecast) | only when a live at-bat card or the Props tab is on screen; responses cached 10 min in memory | 3 per batter/pitcher pair |
 
 Additional guards:
@@ -59,6 +59,22 @@ Additional guards:
   `statsapi.mlb.com` directly; the optional `server.mjs` only stores this app's
   own feed log (it never touches MLB's API).
 - **Images** are loaded lazily (`loading="lazy"`) and hidden on error.
+
+## Latency notes (2026-12-07)
+
+The StatsAPI has **no push channel** (no WebSocket/SSE/webhooks documented or
+observed), so feed latency is bounded by poll cadence plus the host's own
+delivery lag. The client therefore polls as fast as this document's request
+budget tolerates: the Replay Feed went from 20 s to **10 s** live scans and
+60 s to **30 s** idle scans (`LIVE_SCAN_MS` / `IDLE_SCAN_MS`), on top of the
+existing 3 s game-page poll and 5 s scoreboard status sweep. Anything faster
+would double the per-game request rate; if the host ever answers HTTP 429 the
+quiet-period guard above disables polling entirely until the window passes, so
+raising the cadence further is the wrong lever. Official Scoring pending
+rulings and scoring changes are detected by the same 10 s scan (one projected
+feed per live game) and persisted per date in the visitor's browser by
+`assets/js/scoring-log.js` (its own `livpbp_scoring_log_*` namespace, fully
+separate from the feed log and from the alert sound).
 
 ## What this app does not do
 

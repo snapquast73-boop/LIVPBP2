@@ -209,6 +209,67 @@ check('a used counter moving backwards is an irregularity', () => {
   assert.match(out[0].detail, /went from 2 to 1/);
 });
 
+check('a before-review score is only marked observed when the previous play was seen', () => {
+  // No previous snapshot (page opened after the ruling): the Before-review
+  // score must come back unobserved so the tracker can omit the row instead
+  // of presenting a reconstruction as an observation.
+  const fresh = Reviews.extractGameReviews(feed);
+  for (const entry of fresh) {
+    if (entry.atBatIndex === 0) {
+      assert.equal(entry.scoreBeforeObserved, true,
+        'the first play of a game is known to start at 0-0');
+    } else {
+      assert.equal(entry.scoreBeforeObserved, false,
+        'without a previous snapshot no before score is observed');
+    }
+  }
+  // With the previous play in the snapshot, the same row is observed.
+  const snap = Reviews.snapshotPlays(feed);
+  const seen = Reviews.extractGameReviews(feed, snap);
+  const mgr = seen.find((i) => i.category === 'challenge');
+  assert.equal(mgr.scoreBeforeObserved, true);
+  // First plate appearance of a game: 0-0 is known with no observation.
+  const firstOnly = JSON.parse(JSON.stringify(feed));
+  firstOnly.liveData.plays.allPlays = [firstOnly.liveData.plays.allPlays[1]];
+  const firstEntries = Reviews.extractGameReviews(firstOnly);
+  assert.equal(firstEntries[0].scoreBeforeObserved, true,
+    'the first play of a game is known to start at 0-0');
+});
+
+check('scoring-change rows are stamped with the play event time, never the poll time', () => {
+  const snap1 = Reviews.snapshotPlays(feed);
+  const edited = JSON.parse(JSON.stringify(feed));
+  edited.liveData.plays.allPlays[1].result.eventType = 'error';
+  edited.liveData.plays.allPlays[1].result.event = 'Error';
+  edited.liveData.plays.allPlays[1].result.isOut = false;
+  const snap2 = Reviews.snapshotPlays(edited);
+  const diff = Reviews.diffSnapshots(snap1, snap2);
+  assert.equal(diff.changes.length, 1);
+  const expected = feed.liveData.plays.allPlays[1].about.endTime ||
+    feed.liveData.plays.allPlays[1].about.startTime;
+  assert.equal(diff.changes[0].timestamp, expected,
+    'the row must carry the event time, not new Date()');
+  assert.ok(Date.now() - new Date(diff.changes[0].timestamp).getTime() > 60 * 1000,
+    'a retrieval stamp would land on the poll instant instead of the event');
+});
+
+check('event-time ordering is stable: timestamp first, then game, at-bat, id', () => {
+  const mk = (timestamp, gamePk, atBatIndex, id) => ({ timestamp, gamePk, atBatIndex, id });
+  const rows = [
+    mk('2026-06-01T23:00:00.000Z', 1, 3, 'a'),
+    mk('2026-06-01T23:00:00.000Z', 2, 1, 'b'),
+    mk('2026-06-01T23:00:00.000Z', 2, 9, 'c'),
+    mk('2026-06-01T21:00:00.000Z', 9, 9, 'd'),
+    mk('2026-06-01T23:00:00.000Z', 2, 9, 'e'),
+  ];
+  rows.sort(Reviews.compareEntries);
+  assert.deepEqual(rows.map((r) => r.id), ['a', 'c', 'e', 'b', 'd']);
+  // Sorting must be deterministic no matter the input order (rows cannot jump).
+  const shuffled = [rows[4], rows[2], rows[0], rows[3], rows[1]];
+  shuffled.sort(Reviews.compareEntries);
+  assert.deepEqual(shuffled.map((r) => r.id), ['a', 'c', 'e', 'b', 'd']);
+});
+
 /*
  * The Replay Feed asks for a `fields=` projection, and that projection is
  * leaf-name based: naming `reviewDetails` alone answers `"reviewDetails": {}`

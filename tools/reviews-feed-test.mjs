@@ -89,6 +89,25 @@ check('review entries survive a JSON round-trip intact (refresh restores rows)',
   assert.equal(JSON.stringify(restoredIds), JSON.stringify(items.map((e) => e.id).sort()));
 });
 
+check('rows with identical timestamps keep a stable order (no jumping)', () => {
+  const rows = [
+    row('a', '2026-06-01T10:00:00Z', { gamePk: 1, atBatIndex: 2 }),
+    row('b', '2026-06-01T10:00:00Z', { gamePk: 2, atBatIndex: 9 }),
+    row('c', '2026-06-01T10:00:00Z', { gamePk: 2, atBatIndex: 3 }),
+    row('d', '2026-06-01T10:00:00Z', { gamePk: 2, atBatIndex: 9 }),
+  ];
+  const one = FeedLog.normalize({ v: 1, date: '2026-06-01', entries: rows }, '2026-06-01');
+  const two = FeedLog.normalize(
+    { v: 1, date: '2026-06-01', entries: rows.slice().reverse() }, '2026-06-01'
+  );
+  const ids = (l) => l.entries.map((e) => e.id).join(',');
+  assert.equal(ids(one), 'a,b,d,c',
+    'tie-break is event time, then gamePk, then at-bat (newest first), then id');
+  assert.equal(ids(one), ids(two), 'order must not depend on insertion order');
+  const merged = FeedLog.mergeLogs(one, two);
+  assert.equal(ids(merged), 'a,b,d,c');
+});
+
 check('snapshots from one game do not collide with another game', () => {
   const snapA = Reviews.snapshotPlays(feed);
   const feedB = JSON.parse(JSON.stringify(feed));

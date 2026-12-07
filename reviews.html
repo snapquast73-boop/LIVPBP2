@@ -36,7 +36,7 @@
     </div>
     <div id="date-label" class="date-label"></div>
     <div class="feed-controls">
-      <button id="sound-toggle-btn" class="btn btn-ghost" title="Toggle alert sound — a gentle raindrop chime for new challenges/reviews/boundary calls, official-scorer pending rulings and official scoring changes (not ABS), and the same chime whenever an active review could remove a run already on the scoreboard">🔇 Sound Off</button>
+      <button id="sound-toggle-btn" class="btn btn-ghost" title="Toggle alert sound — a gentle ~3 second raindrop for every new feed event: challenges, manager challenges, reviews, boundary calls, official-scorer pending rulings, scoring changes and run-at-risk reviews">🔇 Sound Off</button>
       <button id="notify-toggle-btn" class="btn btn-ghost" title="Toggle desktop notifications for run-at-risk reviews — a popup the moment an active review could take a run off the scoreboard">⚪ Run Alerts Off</button>
       <button id="refresh-btn" class="btn">Refresh</button>
       <span class="countdown" id="countdown" title="Seconds until the next poll"></span>
@@ -57,8 +57,55 @@
 
     <section id="feed-list" class="feed-list" aria-live="polite"></section>
 
+    <details id="scoring-log" class="scoring-log" open>
+      <summary>
+        <span class="scoring-log-title">📝 Official Scoring — Pending Rulings &amp; Scoring Changes</span>
+        <span id="scoring-log-count" class="scoring-log-count"></span>
+        <span class="muted small">persistent log · survives refresh · separate from alerts</span>
+      </summary>
+      <p class="muted small scoring-log-note">
+        At-bats whose official scorer ruling is still pending (hit vs. error vs. fielder’s choice —
+        outcome not final) and plays whose official classification changed between polls
+        (hit → error, single → double, out → hit, …). Captured live from the MLB StatsAPI on every
+        scan and stored per date in this browser (newest seven dates, up to 1000 rows per date), so
+        the log survives refresh and later visits. Times are the event’s own official timestamp, to
+        the second. Kept entirely separate from the alert feed so changes here never disturb it.
+        The StatsAPI payload carries no scoring-change marker, so changes are detected by diffing
+        consecutive observations; a row only exists when both states were observed.
+      </p>
+      <div class="scoring-table-wrap">
+        <table class="linescore-table scoring-log-table">
+          <thead>
+            <tr>
+              <th>Time</th><th>Game</th><th>Inning</th><th>Status</th>
+              <th>Batter</th><th>Official wording</th><th>Score after</th><th></th>
+            </tr>
+          </thead>
+          <tbody id="scoring-log-body"></tbody>
+        </table>
+      </div>
+    </details>
+
     <div id="status-line" class="status-line"></div>
   </main>
+
+  <style>
+    /* Official Scoring section — local to this page; tables reuse .linescore-table */
+    .scoring-log { margin: 18px 0 6px; border: 1px solid var(--border);
+      border-radius: var(--radius); background: var(--surface-2, var(--surface, #141a22));
+      padding: 10px 14px; }
+    .scoring-log summary { cursor: pointer; display: flex; gap: 12px; align-items: baseline;
+      flex-wrap: wrap; list-style: none; }
+    .scoring-log summary::-webkit-details-marker { display: none; }
+    .scoring-log-title { font-weight: 700; }
+    .scoring-log-count { background: #e3b341; color: #1a1408; border-radius: 10px;
+      padding: 0 8px; font-size: 12px; font-weight: 700; }
+    .scoring-log-count:empty { display: none; }
+    .scoring-log-note { margin: 8px 0; }
+    .scoring-table-wrap { overflow-x: auto; }
+    .scoring-log-table td { font-size: 12px; vertical-align: top; text-align: left; }
+    .scoring-time { white-space: nowrap; font-variant-numeric: tabular-nums; }
+  </style>
 
   <footer class="site-footer">
     <p>
@@ -111,12 +158,23 @@
       reconstruction notes that need a human check.
       Not affiliated with MLB or MLB Advanced Media.
     </p>
+    <p class="muted small">
+      <strong>Official Scoring — Pending &amp; Changes</strong> (above the footer, in its own
+      persistent section) is logged per date in this browser by
+      <code>assets/js/scoring-log.js</code>, independent of the alert feed and its sound: rows are
+      the at-bat’s own official event timestamp (to the second), the official wording before and
+      after (or the pending-ruling description), and the official score after the play. To make the
+      log durable across machines instead of per-browser, point it at the optional local persistence
+      server used by the feed log (<code>server.mjs</code>) or export it — static GitHub Pages has no
+      shared store of its own.
+    </p>
   </footer>
 
   <script src="assets/js/api.js"></script>
   <script src="assets/js/ui.js"></script>
   <script src="assets/js/reviews.js"></script>
   <script src="assets/js/feed-log.js"></script>
+  <script src="assets/js/scoring-log.js"></script>
   <script src="assets/js/reviews-feed.js"></script>
 </body>
 </html>

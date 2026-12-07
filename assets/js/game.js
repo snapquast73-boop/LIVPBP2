@@ -24,6 +24,8 @@
   var lastSignature = '';
   var lastFeed = null;
   var lastReviews = [];
+  var lastSnap = null;        // previous poll's play snapshot — the only way a
+                              // before-review score counts as observed
   var started = false;
   var latestRequest = 0;
   var registryReady = Promise.resolve();
@@ -522,7 +524,9 @@
   /* ---------------------------------------------------------------- reviews */
 
   function updateReviewState(feed) {
-    lastReviews = Reviews.extractGameReviews(feed);
+    var snap = Reviews.snapshotPlays(feed);
+    lastReviews = Reviews.extractGameReviews(feed, lastSnap);
+    lastSnap = snap;
     var badge = document.getElementById('reviews-tab-count');
     if (badge) {
       badge.textContent = String(lastReviews.length);
@@ -546,11 +550,13 @@
     var before = entry.scoreBefore || {};
     var actual = entry.scoreActual || {};
     var possible = entry.possibleAfter;
-    var rows = [
-      '<div class="tracker-row"><span class="stat-lbl">Before review</span><span>' +
-        UI.esc((before.away === null ? '—' : before.away) + '–' +
-          (before.home === null ? '—' : before.home)) + '</span></div>',
-    ];
+    var rows = [];
+    if (entry.scoreBeforeObserved) {
+      rows.push(
+        '<div class="tracker-row"><span class="stat-lbl">Before review</span><span>' +
+          UI.esc((before.away === null ? '—' : before.away) + '–' +
+            (before.home === null ? '—' : before.home)) + '</span></div>');
+    }
     if (possible) {
       rows.push('<div class="tracker-row"><span class="stat-lbl">Possible after</span><span>' +
         UI.esc(possible.away + '–' + possible.home) + ' <span class="muted">(if the reviewed run(s) come off)</span></span></div>');

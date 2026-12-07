@@ -274,11 +274,43 @@
     return found;
   }
 
+  /** The event's own time from the official payload — never retrieval time. */
+  function eventTimeOf(about, gameData) {
+    about = about || {};
+    return about.endTime || about.startTime || (gameData && gameData.gameDate) || '';
+  }
+
+  /**
+   * Stable feed ordering: newest event first; ties broken by game, then
+   * at-bat, then id, so rows with equal timestamps never shuffle between
+   * polls (the "jumping" the feed showed when sort keys tied).
+   */
+  function compareEntries(a, b) {
+    var ta = String((a && a.timestamp) || '');
+    var tb = String((b && b.timestamp) || '');
+    if (ta !== tb) return tb.localeCompare(ta);
+    var ga = String((a && a.gamePk) || '');
+    var gb = String((b && b.gamePk) || '');
+    if (ga !== gb) return ga.localeCompare(gb);
+    var ia = a && typeof a.atBatIndex === 'number' ? a.atBatIndex : null;
+    var ib = b && typeof b.atBatIndex === 'number' ? b.atBatIndex : null;
+    if (ia !== ib) {
+      if (ia === null) return 1;
+      if (ib === null) return -1;
+      return ib - ia;
+    }
+    return String((a && a.id) || '').localeCompare(String((b && b.id) || ''));
+  }
+
   /**
    * Parse every review/challenge in one game feed.
-   * `feed` is the /feed/live payload.
+   * `feed` is the /feed/live payload. `prevSnap` (optional) is the previous
+   * poll's snapshotPlays() result for this game; the "Before review" score
+   * is only marked observed when the previous play was actually seen in an
+   * earlier poll — a page opened after the ruling reconstructs it from the
+   * payload, which is not an observation, so the tracker omits it.
    */
-  function extractGameReviews(feed) {
+  function extractGameReviews(feed, prevSnap) {
     if (!feed || !feed.liveData || !feed.liveData.plays) return [];
     var plays = feed.liveData.plays.allPlays || [];
     var gameData = feed.gameData || {};
@@ -295,6 +327,17 @@
       if (!details.length) return;
       var prev = playIdx > 0 ? plays[playIdx - 1] : null;
       var before = scoreBeforePlay(prev);
+      var prevKey = prev
+        ? String((prev.about && prev.about.atBatIndex !== undefined)
+          ? prev.about.atBatIndex : playIdx - 1)
+        : null;
+      // First plate appearance of a game: the pre-review score is known to be
+      // 0–0 with no observation needed. Any later play needs the previous
+      // play to have been observed in an earlier poll; a payload opened after
+      // the fact cannot supply a before-score, so it stays unmarked and the
+      // tracker omits the row.
+      var beforeObserved = playIdx === 0 ? true : !!(prevSnap && prevKey !== null &&
+        prevSnap.plays && prevSnap.plays[prevKey]);
       var after = scoreFromResult(play);
       var half = about.halfInning || '';
       var battingSide = String(half).toLowerCase() === 'top' ? 'away' : 'home';
@@ -367,6 +410,7 @@
           runsAtRisk: inProgress ? scoring.length : 0,
           scoringRunners: scoring,
           scoreBefore: before,
+          scoreBeforeObserved: beforeObserved,
           scoreActual: after,
           possibleAfter: possible,
           challengerSide: challenger.side,
@@ -378,7 +422,7 @@
           countersSummary: countersSummary(counters, awayAbbr, homeAbbr),
           counters: counters,
           gameStatus: (gameData.status && gameData.status.detailedState) || '',
-          timestamp: about.endTime || about.startTime || (gameData.gameDate || ''),
+          timestamp: eventTimeOf(about, gameData),
         };
 
         if (d.playIndex !== null && d.playIndex !== undefined) {
@@ -406,7 +450,7 @@
     os_ruling_pending_prior: 'Official Scorer Ruling Pending',
   };
 
-  function extractPendingRulings(feed) {
+  function extractPendingRulings(feed, prevSnap) {
     if (!feed || !feed.liveData || !feed.liveData.plays) return [];
     var plays = feed.liveData.plays.allPlays || [];
     var gameData = feed.gameData || {};
@@ -439,6 +483,10 @@
           runsAtRisk: 0,
           scoringRunners: [],
           scoreBefore: scoreBeforePlay(playIdx > 0 ? plays[playIdx - 1] : null),
+          scoreBeforeObserved: playIdx === 0 ? true : !!(prevSnap && playIdx > 0 &&
+            prevSnap.plays && prevSnap.plays[String(
+              (plays[playIdx - 1].about && plays[playIdx - 1].about.atBatIndex !== undefined)
+                ? plays[playIdx - 1].about.atBatIndex : playIdx - 1)]),
           scoreActual: scoreFromResult(play),
           possibleAfter: null,
           batter: {
@@ -449,7 +497,7 @@
             id: (play.matchup && play.matchup.pitcher && play.matchup.pitcher.id) || null,
             name: (play.matchup && play.matchup.pitcher && play.matchup.pitcher.fullName) || '',
           },
-          timestamp: about.endTime || about.startTime || (gameData.gameDate || ''),
+          timestamp: eventTimeOf(about, gameData),
           note: 'A pending official-scorer ruling decides how the play is charged; ' +
             'it never removes a run from the score.',
         });
@@ -485,6 +533,9 @@
         return /error/i.test(mr);
       }).length;
       snap.plays[key] = {
+        // The play's own event time, so diff rows are stamped with when the
+        // event happened — not with when this poll retrieved it.
+        timestamp: eventTimeOf(about, gameData),
         eventType: result.eventType || '',
         event: result.event || '',
         isOut: result.isOut === true,
@@ -542,7 +593,9 @@
           to: { event: after.event, eventType: after.eventType, isOut: after.isOut },
           description: after.description,
           scoreActual: { away: after.awayScore, home: after.homeScore },
-          timestamp: new Date().toISOString(),
+          // Event time (when the play happened), never the poll time — a
+          // retrieval stamp would re-sort this row to the top on every scan.
+          timestamp: after.timestamp || before.timestamp || '',
           note: 'Observed by diffing consecutive StatsAPI polls; the payload carries no ' +
             'scoring-change marker.',
         });
@@ -562,13 +615,14 @@
           label: 'Payload edit without reclassification',
           detail: 'Description/RBI/score changed with no change to the official ' +
             'classification (' + (before.eventType || '?') + '). Not corrected or hidden.',
-          timestamp: new Date().toISOString(),
+          timestamp: after.timestamp || before.timestamp || '',
         });
       }
     });
 
     Object.keys(prev.plays).forEach(function (key) {
       if (next.plays[key]) return;
+      var gone = prev.plays[key];
       irregularities.push({
         id: String(next.gamePk) + ':' + key + ':gone',
         gamePk: next.gamePk,
@@ -578,7 +632,7 @@
         category: 'irregularity',
         label: 'Play disappeared from payload',
         detail: 'Play ' + key + ' was present in the previous poll and is absent now.',
-        timestamp: new Date().toISOString(),
+        timestamp: (gone && gone.timestamp) || '',
       });
     });
 
@@ -625,6 +679,8 @@
     countersSummary: countersSummary,
     extractGameReviews: extractGameReviews,
     extractPendingRulings: extractPendingRulings,
+    eventTimeOf: eventTimeOf,
+    compareEntries: compareEntries,
     snapshotPlays: snapshotPlays,
     diffSnapshots: diffSnapshots,
     diffCounters: diffCounters,
