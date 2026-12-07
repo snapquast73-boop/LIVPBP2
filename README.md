@@ -338,6 +338,8 @@ for archived games the request is scoped to the feed's game season.
 │       ├── ui.js              # Shared UI: team logos, colors, count dots, runners diamond
 │       ├── reviews.js         # Challenge & replay review parser (Manager, Crew Chief, ABS)
 │       ├── reviews-feed.js    # All-games Replay Feed logic (diff helpers + page)
+│       ├── feed-log.js        # Persistent per-date feed log (localStorage + optional server)
+│       ├── scoring-log.js     # Persistent per-date Official Scoring log (own namespace, no alerts)
 │       ├── scoreboard.js      # Scoreboard page logic
 │       ├── props.js           # Two-sided hit model, stat cache, Props & Matchup tab
 │       └── game.js            # Game page logic (live "at bat" module, linescore, box, PBP)
@@ -434,7 +436,7 @@ references; it is a validation check, not a deployment workflow.
   (11–14) also work.
 - **Refresh rate:** `LIVE_POLL_MS` / `IDLE_POLL_MS` / `FINAL_POLL_MS` in
   `assets/js/game.js`; `LIVE_POLL_MS` / `IDLE_POLL_MS` / `STATUS_SWEEP_MS` in
-  `assets/js/scoreboard.js`; `LIVE_SCAN_MS` / `IDLE_SCAN_MS` in
+  `assets/js/scoreboard.js`; `LIVE_SCAN_MS` (10 s) / `IDLE_SCAN_MS` (30 s) in
   `assets/js/reviews-feed.js`.
 - **Model inputs:** `LEAGUE`, `REGRESS_BATTER`, `REGRESS_PITCHER`, `MAX_LOGITS`,
   `CLAMP`, `CLAMP_WITH_COUNT` and `COUNT_FACTORS` in `assets/js/props.js`.
