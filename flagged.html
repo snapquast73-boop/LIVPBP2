@@ -1160,6 +1160,55 @@
       </p>
     </section>
 
+<section class="panel" id="session-040fda90">
+      <h2>17 · Repository-wide search for the quoted tracker-bloat strings (session 040fda90, 2026-12-07)</h2>
+      <p>
+        The Alert Updates report quoted two strings that can appear in an event tracker:
+        <code>Official payload: reviewType MC · inProgress false · isOverturned false · challengeTeamId 140.</code>
+        and
+        <code>Before-review score was not observed for 823088:66:p:MC (page opened after the ruling).</code>
+        These strings were searched across the full git history of this repository on 2026-12-07:
+        <code>grep -rn</code> at the working tree returns nothing, and
+        <code>git log --all -S</code> returns no commit adding either string (also no match for
+        <code>823088</code> or <code>challengeTeamId 140</code> anywhere in history).
+      </p>
+      <table class="linescore-table">
+        <thead>
+          <tr><th>Item</th><th>Status</th><th>Note</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Provenance of the quoted strings</td>
+            <td><strong>unverified — evidence gap</strong></td>
+            <td>They were almost certainly rendered by an older uncommitted local build (the site was rebuilt
+            wholesale by PR #11 in Nov 2026) or copied from a different viewer. The equivalent tracker bloat
+            in this codebase — the <code>code &lt;reviewType&gt;</code> suffix and the unobserved
+            Before-review reconstruction row — is removed by PRs
+            <a href="https://github.com/snapquast73-boop/LIVPBP2/pull/47">#47</a> /
+            <a href="https://github.com/snapquast73-boop/LIVPBP2/pull/48">#48</a>. If whoever quoted the
+            strings can attach the build or screenshot, the exact renderer can be pinned; until then, treat
+            the quote as un-reproducible here, not as a defect fixed in this repository.</td>
+          </tr>
+          <tr>
+            <td><code>challengeTeamId 140</code> as challenger identity</td>
+            <td><strong>unverified — do not use for attribution</strong></td>
+            <td>Semantics of <code>challengeTeamId</code> have never been published; the client omits it from the
+            feed projection and never attributes with it (see §2/§10/§12). The appearance of the raw value in a
+            tracker means an unverified field is being displayed, which this section flags for review.</td>
+          </tr>
+        </tbody>
+      </table>
+      <p class="muted small">
+        Verification method: local <code>git log --all -S</code> / <code>grep</code> only; no network access
+        was used for this section. Official payload references:
+        <a href="https://statsapi.mlb.com/api/v1.1/game/822974/feed/live?fields=liveData,plays,allPlays,atBatIndex,playEvents,details,reviewDetails,pitchNumber,isPitch,reviewType,challengeTeamId,isOverturned,inProgress">822974 payload</a> ·
+        <a href="https://statsapi.mlb.com/api/v1.1/game/824027/feed/live?fields=gameData,teams,away,home,teamName,clubName,shortName,name,abbreviation,liveData,plays,allPlays,about,atBatIndex,result,description,reviewDetails,reviewType,challengeTeamId,isOverturned,inProgress">824027 feed</a>.
+        Nothing in this section is presented as verified beyond the local search; both rows stay open for human review.
+      </p>
+    </section>
+
+<footer class="site-footer">
+
 <footer class="site-footer">
       <p>
         Unofficial fan project. Not affiliated with MLB or MLB Advanced Media.
