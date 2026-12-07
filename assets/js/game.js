@@ -599,7 +599,14 @@
     var el = document.getElementById('reviews-wrap');
     if (!el) return;
     var items = lastReviews.slice().sort(function (a, b) {
-      return String(b.timestamp || '').localeCompare(String(a.timestamp || ''));
+      var ta = Date.parse((a && a.timestamp) || '');
+      var tb = Date.parse((b && b.timestamp) || '');
+      if (Number.isFinite(ta) && Number.isFinite(tb) && tb !== ta) return tb - ta;
+      var cmp = String((b && b.timestamp) || '').localeCompare(String((a && a.timestamp) || ''));
+      if (cmp !== 0) return cmp;
+      var abDiff = Number((b && b.atBatIndex) || 0) - Number((a && a.atBatIndex) || 0);
+      if (abDiff !== 0) return abDiff;
+      return String((b && b.id) || '').localeCompare(String((a && a.id) || ''));
     });
     if (!items.length) {
       el.innerHTML = '<div class="muted">No challenges or reviews in this game.</div>';

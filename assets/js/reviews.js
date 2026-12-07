@@ -381,6 +381,7 @@
           timestamp: about.endTime || about.startTime || (gameData.gameDate || ''),
         };
 
+        var evTimestamp = '';
         if (d.playIndex !== null && d.playIndex !== undefined) {
           var events = play.playEvents || [];
           var ev = events[d.playIndex];
@@ -390,8 +391,10 @@
               entry.pitchCountBefore = Math.max(0, ev.pitchNumber - 1);
               entry.pitchNumber = ev.pitchNumber;
             }
+            evTimestamp = ev.endTime || ev.startTime || '';
           }
         }
+        if (evTimestamp) entry.timestamp = evTimestamp;
         items.push(entry);
       });
     });
@@ -497,6 +500,7 @@
         inning: about.inning,
         halfInning: about.halfInning,
         batter: (play.matchup && play.matchup.batter && play.matchup.batter.fullName) || '',
+        timestamp: about.endTime || about.startTime || (gameData.gameDate || ''),
       };
     });
     return snap;
@@ -542,7 +546,7 @@
           to: { event: after.event, eventType: after.eventType, isOut: after.isOut },
           description: after.description,
           scoreActual: { away: after.awayScore, home: after.homeScore },
-          timestamp: new Date().toISOString(),
+          timestamp: after.timestamp || new Date().toISOString(),
           note: 'Observed by diffing consecutive StatsAPI polls; the payload carries no ' +
             'scoring-change marker.',
         });

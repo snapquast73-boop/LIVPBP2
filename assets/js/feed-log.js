@@ -35,6 +35,21 @@
     };
   }
 
+  function compareEntriesNewestFirst(a, b) {
+    var ta = Date.parse((a && a.timestamp) || '');
+    var tb = Date.parse((b && b.timestamp) || '');
+    if (Number.isFinite(ta) && Number.isFinite(tb) && tb !== ta) return tb - ta;
+    if (Number.isFinite(tb) && !Number.isFinite(ta)) return 1;
+    if (Number.isFinite(ta) && !Number.isFinite(tb)) return -1;
+    var cmp = String((b && b.timestamp) || '').localeCompare(String((a && a.timestamp) || ''));
+    if (cmp !== 0) return cmp;
+    var gDiff = Number((b && b.gamePk) || 0) - Number((a && a.gamePk) || 0);
+    if (gDiff !== 0) return gDiff;
+    var abDiff = Number((b && b.atBatIndex) || 0) - Number((a && a.atBatIndex) || 0);
+    if (abDiff !== 0) return abDiff;
+    return String((b && b.id) || '').localeCompare(String((a && a.id) || ''));
+  }
+
   function normalize(payload, dateStr) {
     if (!payload || typeof payload !== 'object') return emptyLog(dateStr);
     var entries = Array.isArray(payload.entries) ? payload.entries.filter(function (row) {
@@ -47,9 +62,7 @@
       seen[row.id] = true;
       deduped.push(row);
     });
-    deduped.sort(function (a, b) {
-      return String(b.timestamp || '').localeCompare(String(a.timestamp || ''));
-    });
+    deduped.sort(compareEntriesNewestFirst);
     return {
       v: 1,
       date: dateStr,
@@ -116,9 +129,7 @@
     });
     var merged = emptyLog(base.date);
     merged.entries = Object.keys(byId).map(function (k) { return byId[k]; });
-    merged.entries.sort(function (x, y) {
-      return String(y.timestamp || '').localeCompare(String(x.timestamp || ''));
-    });
+    merged.entries.sort(compareEntriesNewestFirst);
     merged.entries = merged.entries.slice(0, MAX_ROWS);
     merged.order = base.order.concat(incoming.order.filter(function (k) {
       return base.order.indexOf(k) === -1;
