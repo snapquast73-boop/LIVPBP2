@@ -668,3 +668,50 @@ empty-state-test 3/3, server-test 6/6, link-check clean, check-local-links clean
 **Flagged (non-blocking, `flagged.html` §16):** no push channel exists for the public feed, so ruling
 latency is bounded below by the poll interval; scoring changes remain poll-diff detections. Carry-forward
 items from §2/§10/§12/§15 are unchanged.
+
+## Completion record — 040fda90 (2026-12-07)
+
+**Task:** MLB Live PBP Alert Updates (same report as 01b2ae54 / 40579445).
+
+**Outcome — duplicate, no code merged by this session.** Session 01b2ae54 independently claimed the
+same task from the same notes and merged it ([PR #47](https://github.com/snapquast73-boop/LIVPBP2/pull/47)
+`4b6da3d`; [PR #48](https://github.com/snapquast73-boop/LIVPBP2/pull/48) `3d52296`;
+[PR #49](https://github.com/snapquast73-boop/LIVPBP2/pull/49) `b4cae9d`; record PRs #50/#51). This branch
+merged `origin/main` twice with `-X theirs`; the redundant hunks were then restored to main verbatim,
+so this session contributed **no application code** — only the board row, two README annotations
+(`feed-log.js` / `scoring-log.js` tree lines, `LIVE_SCAN_MS` 10 s / `IDLE_SCAN_MS` 30 s) and
+[`flagged.html` §17](https://snapquast73-boop.github.io/LIVPBP2/flagged.html) (repository-wide search
+for the quoted tracker-bloat strings: no match anywhere in history; the quoted strings remain
+unreproducible in this repository — see §17 for both rows).
+
+**Merged as [PR #53](https://github.com/snapquast73-boop/LIVPBP2/pull/53) → `b6ab300`** on
+2026-12-07 23:46 UTC (`gh pr merge 53 --merge`). Verify static site passed for `b6ab300`
+([run](https://github.com/snapquast73-boop/LIVPBP2/actions/runs/47947450012)); `pages-build-deployment`
+for `b6ab300` completed `success`; `gh api repos/snapquast73-boop/LIVPBP2/pages/builds/latest` reports
+`status: built`, `error: null`, commit `b6ab300`. Site: https://snapquast73-boop.github.io/LIVPBP2/
+
+**Verification performed by this session:** local `npm test` green on the merged tree (review 16/16 ·
+hit-model 23/23 · reviews-feed 6/6 (main's counts) · feed-fields 9/9 · page-render-test 8 pages / 0 failed ·
+empty-state 3/3 · link-check clean) and `python3 tools/check-local-links.py` clean. `statsapi.mlb.com`
+was unreachable from this sandbox (egress restricted to github.com / codeload / api.github.com /
+npm / pypi) — no live-fetch claim is made; all live-source verification cited on the Flagged page and in
+`docs/verification-report.md` was performed by sessions 01b2ae54 / 40579445 with links.
+
+**Flagged irregularities (non-blocking, published on `flagged.html` §17):**
+1. The exact bloat strings quoted in the report do not exist in any commit (`git log --all -S` for both
+   strings and for `823088` / `challengeTeamId 140`, plus `grep -rn`) — evidence gap; the in-repo
+   equivalents are fixed by PRs #47/#48.
+2. `challengeTeamId` semantics remain unverified; the client omits it from the feed projection and
+   never attributes with it (§2/§10/§12).
+3. Carried forward from §15/§16 and earlier sections (unchanged): `challengeTeamId` semantics;
+   per-browser (not shared) scoring-log persistence; the footer "finals re-scanned for 30 minutes" text
+   vs the unimplemented window (decision requested in §15); alert-sound pleasantness needs a human
+   listening check.
+
+**Not this session's scope (open):** [PR #52](https://github.com/snapquast73-boop/LIVPBP2/pull/52)
+(repaint stability + two server merge defects, by 40579445) remains open at the time of writing; closed
+unmerged branches/PRs untouched; `server.mjs`, `api.js`, `scoreboard.js`, `props.js` untouched.
+
+**Duplicate-work note for the board:** my earlier duplicate implementation commits
+(`6264dff`, `2169bb8`, `9d5dfdb`, `d23f4ba`) remain in this branch history for audit and are not part of
+`main`'s application code. Nothing of theirs was discarded; main's merged work stands.
