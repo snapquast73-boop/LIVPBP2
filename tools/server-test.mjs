@@ -140,6 +140,54 @@ try {
     assert.ok(merged.snapshots['824027'].plays['1'], 'later play snapshot merged');
   });
 
+  await check('a retired nested entry cannot blank the id of a flat row (silent data loss)', async () => {
+    // Reproduced on main before this fix: POST a flat review row, then a retired
+    // { gamePk, review } entry that resolves to the same merge key. The legacy
+    // branch used to replace the row wholesale, dropping `id`; the client then
+    // discarded the row on its next read, losing the entry with no error.
+    const ID_DATE = '2099-11-25';
+    const idLog = path.join(DATA_DIR, 'feed-log-' + ID_DATE + '.json');
+    try { fs.unlinkSync(idLog); } catch (_) { /* ignore */ }
+    const post = (body) => fetch(BASE + '/api/feed-log', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ v: 1, date: ID_DATE, ...body }),
+    });
+    await post({
+      entries: [{
+        id: 'x:1:review', timestamp: '2099-11-25T10:00:00Z',
+        observedAt: '2099-11-25T10:00:01Z', outcome: 'Under Review',
+      }],
+    });
+    const legacy = await post({ entries: [{ gamePk: 'x:1', review: { id: 'review', title: 't' } }] });
+    assert.equal(legacy.status, 200, 'a legacy entry over a flat row must not error');
+    const body = await (await fetch(BASE + '/api/feed-log?date=' + ID_DATE)).json();
+    const flat = body.entries.find((e) => e.id === 'x:1:review');
+    assert.ok(flat, 'the flat row must keep its id so the client can still read it');
+    assert.equal(flat.outcome, 'Under Review', 'the modern shape is not replaced by the legacy one');
+    try { fs.unlinkSync(idLog); } catch (_) { /* ignore */ }
+  });
+
+  await check('a newer observation wins even when the event clock is older', async () => {
+    // `timestamp` is the event's official clock and is identical on every copy of
+    // the same event, so it cannot decide which copy is newer. observedAt does.
+    const date = '2099-11-26';
+    const file = path.join(DATA_DIR, 'feed-log-' + date + '.json');
+    try { fs.unlinkSync(file); } catch (_) { /* ignore */ }
+    const post = (entries) => fetch(BASE + '/api/feed-log', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ v: 1, date, entries }),
+    });
+    await post([{ id: 'e', timestamp: '2099-11-26T09:00:00Z', observedAt: '2099-11-26T09:00:05Z', outcome: 'Under Review' }]);
+    await post([{ id: 'e', timestamp: '2099-11-26T09:00:00Z', observedAt: '2099-11-26T09:05:00Z', outcome: 'Overturned' }]);
+    const body = await (await fetch(BASE + '/api/feed-log?date=' + date)).json();
+    assert.equal(body.entries[0].outcome, 'Overturned', 'the later observation must win');
+    assert.equal(body.entries[0].timestamp, '2099-11-26T09:00:00Z',
+      'the event clock itself is never rewritten');
+    try { fs.unlinkSync(file); } catch (_) { /* ignore */ }
+  });
+
   await check('retired envelopes (nested { gamePk, review } entries + note-array irregularities) still merge without losing flat rows', async () => {
     const LEGACY_DATE = '2099-11-23'; // its own date: must not disturb TEST_DATE used by the SSE check
     const legacyLog = path.join(DATA_DIR, 'feed-log-' + LEGACY_DATE + '.json');

@@ -40,5 +40,11 @@ jobs:
       - name: Run deterministic test suite (offline, fixture-based)
         run: npm test
 
+      # Starts the real server.mjs on a random port and drives its endpoints.
+      # `main` had no CI coverage here, which is how the merge defects fixed in
+      # flagged.html §18 went unnoticed.
+      - name: Run the persistence-server contract checks
+        run: node tools/server-test.mjs
+
       - name: Check internal links and asset references
         run: node tools/link-check.mjs

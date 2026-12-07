@@ -294,6 +294,28 @@ await run('game page auto-refreshes on its poll clock', async () => {
   page.win.close();
 });
 
+await run('replay feed does not repaint when a poll adds nothing new', async () => {
+  // Regression: the feed polls every 3-5 s and used to rebuild its list every
+  // time, so a reader's scroll position and text selection were destroyed. An
+  // unchanged poll must leave the painted DOM untouched.
+  const page = await renderPage('reviews.html', {
+    query: '?date=2026-06-01',
+    until: (win) => () => (win.document.getElementById('feed-list').textContent || '').includes('@'),
+  });
+  const doc = page.win.document;
+  const before = Array.from(doc.querySelectorAll('#feed-list article.feed-card'));
+  assert.ok(before.length >= 1, 'the feed painted at least one card');
+  // Mark the painted nodes; a repaint would replace them with new elements.
+  before.forEach((el, i) => { el.dataset.probe = 'painted-' + i; });
+  doc.getElementById('refresh-btn').dispatchEvent(new page.win.Event('click', { bubbles: true }));
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  const after = Array.from(doc.querySelectorAll('#feed-list article.feed-card'));
+  assert.equal(JSON.stringify(after.map((el) => el.dataset.probe)),
+    JSON.stringify(before.map((el) => el.dataset.probe)),
+    'an unchanged poll must not rebuild the feed (same DOM nodes survive)');
+  page.win.close();
+});
+
 openWindows.forEach((win) => { try { win.close(); } catch (err) { /* ignore */ } });
 console.log('\npage-render-test: ' + passed + ' pages checked, ' + failures.length + ' failed');
 process.exit(failures.length ? 1 : 0);

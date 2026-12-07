@@ -295,6 +295,26 @@
     return envelope;
   }
 
+  /**
+   * Re-sort only when the canonical order actually changed.
+   *
+   * The feeds re-render on a 3–5 s poll. Rewriting a list while someone is
+   * reading (or scrolling) it is what made the feed look like it was jumping
+   * around, even after the sort key itself was fixed. The renderer keeps the
+   * DOM untouched unless the ORDER of rows changed — a poll that adds nothing
+   * new is now invisible.
+   *
+   * `prevIds` is the id sequence currently painted; returns true when the
+   * caller must repaint.
+   */
+  function orderChanged(prevIds, rows) {
+    if (!Array.isArray(prevIds) || prevIds.length !== rows.length) return true;
+    for (var i = 0; i < rows.length; i += 1) {
+      if (prevIds[i] !== String((rows[i] && rows[i].id) || '')) return true;
+    }
+    return false;
+  }
+
   global.FeedLog = {
     loadDate: loadDate,
     saveDate: saveDate,
@@ -302,6 +322,7 @@
     mergeRow: mergeRow,
     normalize: normalize,
     compareEntriesNewestFirst: compareEntriesNewestFirst,
+    orderChanged: orderChanged,
     entryTime: entryTime,
     subscribe: subscribe,
     probeServer: probeServer,

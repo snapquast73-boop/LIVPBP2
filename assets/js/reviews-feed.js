@@ -77,6 +77,8 @@
   var seenIds = {};
   var audioCtx = null;
   var registryReady = Promise.resolve();
+  var feedIds = [];        // ids painted in the alert feed, in order
+  var scoringIds = [];     // ids painted in the scoring-log table, in order
   var lastSlateSize = null;   // games on the last scanned date (null = not scanned yet)
   var lastSweepReviewKeys = null; // gamePk:statusCode set from the last sweep
 
@@ -718,7 +720,12 @@
         : '<div class="empty-state">No matching review events for this date/filter.</div>';
       return;
     }
-    el.innerHTML = rows.map(entryHtml).join('');
+    // Repaint only when the row ORDER changed: a poll that adds nothing new must
+    // not disturb a reader's scroll position or text selection.
+    if (FeedLog.orderChanged(feedIds, rows)) {
+      feedIds = rows.map(function (r) { return String(r.id); });
+      el.innerHTML = rows.map(entryHtml).join('');
+    }
   }
 
   /* ------------------------------------------- scoring log (separate) */
@@ -771,10 +778,16 @@
     var rows = scoringRows();
     if (countEl) countEl.textContent = String(rows.length);
     if (!rows.length) {
-      el.innerHTML = '<tr><td colspan="9" class="muted">No official-scorer pending rulings or scoring changes observed for this date yet.</td></tr>';
+      if (scoringIds.length) {
+        scoringIds = [];
+        el.innerHTML = '<tr><td colspan="9" class="muted">No official-scorer pending rulings or scoring changes observed for this date yet.</td></tr>';
+      }
       return;
     }
-    el.innerHTML = rows.map(scoringRowHtml).join('');
+    if (FeedLog.orderChanged(scoringIds, rows)) {
+      scoringIds = rows.map(function (r) { return String(r.id); });
+      el.innerHTML = rows.map(scoringRowHtml).join('');
+    }
   }
 
   function exportScoringLog() {
@@ -811,6 +824,8 @@
 
   function goToDate(next) {
     currentDate = next;
+    feedIds = [];
+    scoringIds = [];
     lastSlateSize = null;
     lastSweepReviewKeys = null;
     log = FeedLog.loadDate(currentDate, function (merged) {

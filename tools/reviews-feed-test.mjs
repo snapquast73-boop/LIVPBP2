@@ -141,4 +141,36 @@ check('the alert cooldown is at least as long as the ~3 s chime', () => {
     'SOUND_COOLDOWN_MS must be >= 3000 ms so chimes do not overlap (got ' + m[1] + ')');
 });
 
+check('orderChanged only reports a change when the order itself changed', () => {
+  // The feed re-renders every 3-5 s. If an unchanged poll repainted the list, a
+  // reader's scroll position and text selection were destroyed — which is what
+  // makes a feed feel like it is "jumping around" even with a correct sort.
+  const rows = [row('one', '2026-06-01T10:00:00Z'), row('two', '2026-06-01T09:00:00Z')];
+  assert.equal(FeedLog.orderChanged(['one', 'two'], rows), false,
+    'an unchanged order must not repaint');
+  assert.equal(FeedLog.orderChanged(['two', 'one'], rows), true, 'a reorder must repaint');
+  assert.equal(FeedLog.orderChanged(['one'], rows), true, 'a new row must repaint');
+  assert.equal(FeedLog.orderChanged([], rows), true, 'first paint must repaint');
+});
+
+check('a later poll of the same event never moves it (stable across updates)', () => {
+  const first = FeedLog.normalize({
+    v: 1, date: '2026-06-01',
+    entries: [
+      row('a', '2026-06-01T10:00:00Z', { observedAt: '2026-06-01T10:00:05Z' }),
+      row('b', '2026-06-01T11:00:00Z', { observedAt: '2026-06-01T11:00:05Z' }),
+    ],
+  }, '2026-06-01');
+  // 'a' is updated 10 minutes later; its id and event clock are unchanged.
+  const updated = FeedLog.mergeLogs(first, {
+    v: 1, date: '2026-06-01',
+    entries: [row('a', '2026-06-01T10:00:00Z', {
+      observedAt: '2026-06-01T10:10:00Z', outcome: 'Overturned',
+    })],
+  });
+  assert.equal(JSON.stringify(updated.entries.map((e) => e.id)), JSON.stringify(['b', 'a']),
+    'the updated row keeps its position');
+  assert.equal(updated.entries[1].outcome, 'Overturned', 'the update still lands');
+});
+
 console.log('\nreviews-feed-test: ' + passed + ' checks passed');
