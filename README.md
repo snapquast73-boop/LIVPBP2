@@ -118,15 +118,17 @@ mlb.com uses, re-implemented from scratch in vanilla HTML/CSS/JS.
     event. Rows are sorted strictly by official event time, most recent first,
     with stable tie-breakers so a row never jumps when a later poll updates
     its outcome; every row shows its event time to the second and links its
-    official MLB feed. The feed scans every 10 s while any game is live (30 s
-    idle) with a 5 s status sweep that triggers an immediate scan the moment a
-    new review appears, and the status line reports the measured scan time.
+    official MLB feed. The feed scans every 5 s while any game is live — every
+    3 s while a review is actually under way, which is when the ruling lands —
+    and every 30 s with no live games; a 5 s status sweep triggers an immediate
+    scan the moment a game enters a review, and the status line reports the
+    measured scan time.
   - **⚠️ Runs at Risk — "could this review take a run OFF the board?"** The feed
     tracks, per review, whether the call on the field credited runs to the very
     event now under review, so an overturn could remove them from the score. When
     it can, you get, immediately: the **same gentle raindrop chime** used for any
     new review (one alert sound for the whole page — it is literally the same
-    audio graph, and shares its 2.5s cooldown), an
+    audio graph, and shares its 3.5s cooldown), an
     optional **desktop notification**, a persistent **red banner** at the top of
     the page listing every affected game with the call-stands score and — only
     when the payload actually supports it — the score if the runs come off,
@@ -164,8 +166,8 @@ mlb.com uses, re-implemented from scratch in vanilla HTML/CSS/JS.
   final or still scheduled; the scoreboard refreshes its hydrated schedule every
   **20s** while any game is live (**60s** otherwise) and adds a **5s**
   status-only sweep for the review ticker; the Replay Feed runs one scan every
-  **20s** while a game is live (**60s** otherwise) and only re-renders rows that
-  actually changed. Every page stops polling entirely while its tab is hidden.
+  **5s** while a game is live (**3s** while a review is under way, **30s**
+  otherwise) and only re-renders rows that actually changed. Every page stops polling entirely while its tab is hidden.
   When the optional persistence server (`server.mjs`) is running, a **live push**
   (server-sent events) delivers every tracked entry recorded by another tab or
   browser as soon as it is written — the Replay Feed is the only writer of that

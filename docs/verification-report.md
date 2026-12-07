@@ -250,3 +250,22 @@ Local checks on this pass's tree: `node --check` clean on all 10 scripts,
 `tools/feed-fields-test.mjs` 9/9, `tools/empty-state-test.mjs` 3/3,
 `tools/server-test.mjs` 6/6, `tools/page-render-test.mjs` 8 pages / 0 failed,
 `tools/link-check.mjs` clean, `tools/check-local-links.py` clean.
+
+## 11. Alert latency during a live review (2026-12-07, session 40579445)
+
+This session started the same Alert Updates report in parallel with session 01b2ae54 (§10). After
+rebasing onto `main`, the §10 implementation was kept in full and the only remaining gap was closed.
+
+| Claim | Official source | What it means |
+| --- | --- | --- |
+| The status sweep can announce the *start* of a review but not its outcome | <https://statsapi.mlb.com/api/v1/schedule?sportId=1&date=2026-06-01&fields=dates,games,gamePk,status,abstractGameState,statusCode,flags,inReview> | The sweep compares review-status keys; a ruling sends the game out of the review status, so nothing new appears for the sweep to detect. Only the full `feed/live` scan sees the ruling. |
+| Full scan cadence tightened | <https://statsapi.mlb.com/api/v1.1/game/824027/feed/live?fields=liveData,plays,allPlays,about,atBatIndex,startTime,endTime,reviewDetails,reviewType,isOverturned,inProgress> | Every 5 s while a game is live, every 3 s while a review is under way (`FAST_SCAN_MS`), 30 s idle. HTTP 429 quiet periods still stop every timer. |
+| Two chimes cannot overlap | <https://statsapi.mlb.com/api/v1.1/game/825078/feed/live?fields=liveData,plays,allPlays,atBatIndex,playEvents,index,isPitch,pitchNumber,reviewDetails,reviewType,isOverturned,inProgress> | The ~3 s chime now has a 3.5 s cooldown, so consecutive reviews stay two distinct sounds. |
+
+Local checks on this tree: `node --check` clean; `review-test` 16/16, `hit-model-test` 23/23,
+`reviews-feed-test` 8/8 (two new cadence/cooldown checks), `scoring-log-test` 10/10,
+`feed-fields-test` 9/9, `page-render-test` 8 pages/0 failed, `empty-state-test` 3/3,
+`server-test` 6/6, `link-check.mjs` clean, `check-local-links.py` clean.
+
+Flagged (non-blocking, `flagged.html` §16): no push channel exists upstream, so ruling latency is
+bounded by polling; scoring changes remain poll-diff detections.

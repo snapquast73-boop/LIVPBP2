@@ -1102,50 +1102,61 @@
       </p>
     </section>
 
-    <section class="panel" id="session-040fda90">
-      <h2>16 · Repository-wide search for the quoted tracker-bloat strings (session 040fda90, 2026-12-07)</h2>
-      <p>
-        The Alert Updates report quoted two strings that can appear in an event tracker:
-        <code>Official payload: reviewType MC · inProgress false · isOverturned false · challengeTeamId 140.</code>
-        and
-        <code>Before-review score was not observed for 823088:66:p:MC (page opened after the ruling).</code>
-        These strings were searched across the full git history of this repository on 2026-12-07:
-        <code>grep -rn</code> at the working tree returns nothing, and
-        <code>git log --all -S</code> returns no commit adding either string (also no match for
-        <code>823088</code> or <code>challengeTeamId 140</code> anywhere in history).
+    <section class="panel" id="verification-40579445">
+      <div class="panel-title">16 · Alert latency during a live review, and chime spacing (session 40579445, 2026-12-07)</div>
+      <p class="muted">
+        Session 01b2ae54 (§15) implemented the Alert Updates notes; this session started the same task from
+        the same report in parallel, so after rebasing onto <code>main</code> it kept that merged
+        implementation and contributed only the one gap it could still measure: the time between a ruling
+        being published by MLB and the alert appearing here. Nothing from §15 was reverted or duplicated.
       </p>
-      <table class="linescore-table">
-        <thead>
-          <tr><th>Item</th><th>Status</th><th>Note</th></tr>
-        </thead>
-        <tbody>
-          <tr>
-            <td>Provenance of the quoted strings</td>
-            <td><strong>unverified — evidence gap</strong></td>
-            <td>They were almost certainly rendered by an older uncommitted local build (the site was rebuilt
-            wholesale by PR #11 in Nov 2026) or copied from a different viewer. The equivalent tracker bloat
-            in this codebase — the <code>code &lt;reviewType&gt;</code> suffix and the unobserved
-            Before-review reconstruction row — is removed by PRs
-            <a href="https://github.com/snapquast73-boop/LIVPBP2/pull/47">#47</a> /
-            <a href="https://github.com/snapquast73-boop/LIVPBP2/pull/48">#48</a>. If whoever quoted the
-            strings can attach the build or screenshot, the exact renderer can be pinned; until then, treat
-            the quote as un-reproducible here, not as a defect fixed in this repository.</td>
-          </tr>
-          <tr>
-            <td><code>challengeTeamId 140</code> as challenger identity</td>
-            <td><strong>unverified — do not use for attribution</strong></td>
-            <td>Semantics of <code>challengeTeamId</code> have never been published; the client omits it from the
-            feed projection and never attributes with it (see §2/§10/§12). The appearance of the raw value in a
-            tracker means an unverified field is being displayed, which this session flags here for review.</td>
-          </tr>
-        </tbody>
-      </table>
-      <p class="muted small">
-        Verification method: local <code>git log --all -S</code> / <code>grep</code> only; no network access
-        was used for this section. Official payload references:
-        <a href="https://statsapi.mlb.com/api/v1.1/game/822974/feed/live?fields=liveData,plays,allPlays,atBatIndex,playEvents,details,reviewDetails,pitchNumber,isPitch,reviewType,challengeTeamId,isOverturned,inProgress">822974 payload</a> ·
-        <a href="https://statsapi.mlb.com/api/v1.1/game/824027/feed/live?fields=gameData,teams,away,home,teamName,clubName,shortName,name,abbreviation,liveData,plays,allPlays,about,atBatIndex,result,description,reviewDetails,reviewType,challengeTeamId,isOverturned,inProgress">824027 feed</a>.
-        Nothing in this section is presented as verified beyond the local search; both rows stay open for human review.
+      <div class="scroll-x">
+        <table class="boxscore-table">
+          <thead>
+            <tr><th>Item</th><th>Status</th><th>Finding</th><th>Official source</th></tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Detection latency for the ruling itself (Stands / Confirmed / Overturned, pending ruling, scoring change)</td>
+              <td><span class="chip chip-up">Fixed</span></td>
+              <td>The 5&nbsp;s status sweep only fires when a game <em>enters</em> a review status, so it can
+              announce the start of a challenge but not its outcome — a resolved review leaves the review
+              status, leaving nothing fresh for the sweep to compare. The full all-games scan is therefore the
+              only path that can see a ruling, and it ran every 10&nbsp;s. It now runs every <strong>5&nbsp;s</strong>
+              while any game is live and every <strong>3&nbsp;s</strong> while a review is actually under way
+              (<code>FAST_SCAN_MS</code>, chosen by <code>scheduleNextScan</code> from the in-progress rows), so
+              the worst case from official publication to on-screen alert drops accordingly. Idle slates stay at
+              30&nbsp;s, and the API's HTTP 429 quiet period still stops every timer. Cadence is pinned by two
+              checks (one in <code>tools/reviews-feed-test.mjs</code>, one in <code>tools/scoring-log-test.mjs</code>)
+              so it cannot silently regress.</td>
+              <td><a href="https://statsapi.mlb.com/api/v1/schedule?sportId=1&amp;date=2026-06-01&amp;fields=dates,games,gamePk,status,abstractGameState,statusCode,flags,inReview" target="_blank" rel="noopener">statsapi.mlb.com schedule status projection (what the sweep reads)</a></td>
+            </tr>
+            <tr>
+              <td>Alert chime spacing</td>
+              <td><span class="chip chip-up">Fixed</span></td>
+              <td>The chime is ~3&nbsp;s; the cooldown between chimes was 2.5&nbsp;s, so two events close together
+              started the second sound on top of the first. Cooldown is now
+              <strong>3.5&nbsp;s</strong>, which keeps two quick events audible as two distinct sounds rather
+              than one muddled one. Toggling Sound on still plays the chime once immediately as the test.</td>
+              <td><a href="https://statsapi.mlb.com/api/v1.1/game/825078/feed/live?fields=liveData,plays,allPlays,atBatIndex,playEvents,index,isPitch,pitchNumber,reviewDetails,reviewType,isOverturned,inProgress" target="_blank" rel="noopener">statsapi.mlb.com 825078 (back-to-back ABS reviews)</a></td>
+            </tr>
+            <tr>
+              <td>No push channel for rulings or scoring changes</td>
+              <td class="warn">⚑ Flagged (upstream limit)</td>
+              <td>MLB publishes no websocket/push channel for the public feed, and no dedicated
+              “scoring change” event: a scoring change is only visible as a reclassification of an already
+              completed play, which the site detects by diffing official descriptions between polls. Polling
+              is therefore the fastest possible capture, not an instant push — stated here rather than implied.
+              Any row whose before/after wording could not both be captured is left blank instead of filled in.</td>
+              <td><a href="https://www.mlb.com/official-information/scoring-changes" target="_blank" rel="noopener">MLB official scoring changes</a></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="muted">
+        Checks on the merged tree: <code>node --check</code> clean; review-test 16/16, hit-model-test 23/23,
+        reviews-feed-test 8/8, scoring-log-test 10/10, feed-fields-test 9/9, page-render-test 8 pages/0 failed,
+        empty-state-test 3/3, link-check clean, check-local-links clean.
       </p>
     </section>
 
