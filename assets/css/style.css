@@ -618,6 +618,24 @@ input[type="date"] {
 .live-dot.stale { background: var(--amber); }
 .pitching-table { margin-top: 10px; }
 
+/* --- scoring log (separate persistent section) -------------------------- */
+.scoring-log-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 8px 0 10px;
+}
+.scoring-table th, .scoring-table td {
+  text-align: left;
+  font-family: var(--font);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.scoring-table td:nth-child(4), .scoring-table td:nth-child(6), .scoring-table td:nth-child(7) {
+  white-space: normal;
+  min-width: 120px;
+}
+
 @media (max-width: 640px) {
   .atbat { grid-template-columns: 1fr; }
   .forecast-head { grid-template-columns: 1fr; }

@@ -11,8 +11,8 @@
   'use strict';
 
   var HYDRATE = 'team,linescore,probablePitcher,decisions,review,flags';
-  var LIVE_POLL_MS = 20000;      // full hydrated schedule while a game is live
-  var IDLE_POLL_MS = 60000;      // nothing live
+  var LIVE_POLL_MS = 10000;      // full hydrated schedule while a game is live
+  var IDLE_POLL_MS = 30000;      // nothing live
   var STATUS_SWEEP_MS = 5000;    // lean status-only sweep while live
 
   var currentDate = UI.todayStr();

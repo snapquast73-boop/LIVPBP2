@@ -177,6 +177,8 @@ node tools/hit-model-test.mjs       # 23 checks — log5, clamps, count, form, s
                                     #             rows, career head-to-head + form-window ISO-date regression
 node tools/reviews-feed-test.mjs    #  6 checks — client FeedLog normalize/merge/persistence/idempotency
                                     #             (server envelope contract: tools/server-test.mjs)
+node tools/scoring-log-test.mjs     # 10 checks — separate scoring log, sticky observed flag,
+                                    #             stable event-time sort, event-time diffs, UI rules
 node tools/feed-fields-test.mjs     #  9 checks — FEED_FIELDS projection keeps the reviewDetails leaves
 node tools/empty-state-test.mjs     #  3 checks — off-day / empty-slate wording (jsdom)
 node tools/server-test.mjs          #  6 checks — server.mjs HTTP endpoints, feed-log envelope merge
@@ -220,4 +222,31 @@ module, `tools/review-test.mjs` 16/16, `tools/hit-model-test.mjs` 23/23,
 `tools/reviews-feed-test.mjs` 6/6, `tools/feed-fields-test.mjs` 9/9,
 `tools/empty-state-test.mjs` 3/3, `tools/server-test.mjs` 6/6 (incl. one retired-envelope-shape
 check added in this pass), `tools/page-render-test.mjs` 8 pages / 0 failed,
+`tools/link-check.mjs` clean, `tools/check-local-links.py` clean.
+
+## 10. Alert Updates pass (2026-12-07, session 01b2ae54)
+
+Line-by-line review of every file this pass touches, against the official
+StatsAPI shapes already verified in §3–§6. No new endpoint is introduced; the
+pass only changes how verified fields are timestamped, sorted, displayed and
+persisted. Every changed row below links its official source; anything that
+cannot be confirmed is left blank and flagged on `flagged.html` §15.
+
+| Change | Verified field / behaviour | Status | Source |
+| --- | --- | --- | --- |
+| Feed rows sort by official event time (`about.endTime`/`startTime`), most recent first, stable tie-breakers (`gamePk`, `atBatIndex`, `id`) | `about.{startTime,endTime}` on every play (fixture `feed-824027.json` plays 0–2 carry `2026-06-01T23:45:00.000Z` … `2026-06-02T00:01:00.000Z`) | verified | [official feed](https://statsapi.mlb.com/api/v1.1/game/824027/feed/live?fields=liveData,plays,allPlays,about,atBatIndex,startTime,endTime) |
+| Scoring-change and irregularity timestamps use the play event time, never the poll time | `snapshotPlays` now stores `about.endTime/startTime` per play; `diffSnapshots` stamps changes/edits/vanishes from it | verified | [official feed](https://statsapi.mlb.com/api/v1.1/game/824027/feed/live?fields=liveData,plays,allPlays,about,atBatIndex,startTime,endTime) |
+| Pitch-level review timestamp is the pitch event time | `playEvents[].{startTime,endTime}` (PR #47, kept) | verified | [official feed](https://statsapi.mlb.com/api/v1.1/game/825078/feed/live?fields=liveData,plays,allPlays,atBatIndex,playEvents,index,startTime,endTime,reviewDetails,reviewType,isOverturned,inProgress) |
+| “Before review” shown only when observed live (`scoreBeforeObserved`, sticky across polls) | `reviewDetails.inProgress` distinguishes live vs resolved sightings; the score itself is `result.awayScore/homeScore` of the previous play | verified | [official feed](https://statsapi.mlb.com/api/v1.1/game/824027/feed/live?fields=liveData,plays,allPlays,about,atBatIndex,result,awayScore,homeScore,reviewDetails,reviewType,isOverturned,inProgress) |
+| Full live state per review (outs, balls/strikes, pitch count, batter/pitcher, score, event time to the second) | `play.count.{balls,strikes,outs}`, `playEvents[].isPitch`, `play.matchup.{batter,pitcher}`, `about.{startTime,endTime}` | verified | [official feed](https://statsapi.mlb.com/api/v1.1/game/824027/feed/live?fields=liveData,plays,allPlays,about,atBatIndex,count,balls,strikes,outs,playEvents,isPitch,matchup,batter,pitcher,fullName,id,startTime,endTime) |
+| Latency: Replay Feed 10 s live / 30 s idle + 5 s status sweep triggering an immediate scan; scoreboard 10 s / 30 s; game page 3 s | `GET /api/v1/schedule` (status sweep, `fields` projection) + `GET /api/v1.1/game/{gamePk}/feed/live` | verified | [official schedule](https://statsapi.mlb.com/api/v1/schedule?sportId=1&date=2026-06-01&fields=dates,games,gamePk,status,abstractGameState,statusCode,flags,inReview) |
+| Separate scoring log (`os_pending` + `scoring_change` only, own `localStorage` key, 30 dates) | `playEvents[].details.eventType` ∈ {`os_ruling_pending_primary`, `os_ruling_pending_prior`} and snapshot reclassification (`result.eventType`/`isOut`/`count.outs`) | verified | [official eventTypes](https://statsapi.mlb.com/api/v1/eventTypes?fields=eventTypes,code,description) |
+| No raw payload in the UI (no `reviewType` code, no `inProgress`/`isOverturned` dump, no `challengeTeamId`) | `reviewDetails.{reviewType,isOverturned,inProgress}` are used only to classify and to render the human outcome pill | verified | [official feed](https://statsapi.mlb.com/api/v1.1/game/824027/feed/live?fields=liveData,plays,allPlays,reviewDetails,reviewType,isOverturned,inProgress) |
+| Per-row official source link on every feed card, game review card and scoring-log row | `GET /api/v1.1/game/{gamePk}/feed/live` | verified | [official feed](https://statsapi.mlb.com/api/v1.1/game/824027/feed/live) |
+
+Local checks on this pass's tree: `node --check` clean on all 10 scripts,
+`tools/review-test.mjs` 16/16, `tools/hit-model-test.mjs` 23/23,
+`tools/reviews-feed-test.mjs` 6/6, `tools/scoring-log-test.mjs` 10/10,
+`tools/feed-fields-test.mjs` 9/9, `tools/empty-state-test.mjs` 3/3,
+`tools/server-test.mjs` 6/6, `tools/page-render-test.mjs` 8 pages / 0 failed,
 `tools/link-check.mjs` clean, `tools/check-local-links.py` clean.
