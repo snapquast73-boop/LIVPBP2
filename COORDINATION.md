@@ -667,3 +667,19 @@ empty-state-test 3/3, server-test 6/6, link-check clean, check-local-links clean
 **Flagged (non-blocking, `flagged.html` §16):** no push channel exists for the public feed, so ruling
 latency is bounded below by the poll interval; scoring changes remain poll-diff detections. Carry-forward
 items from §2/§10/§12/§15 are unchanged.
+
+### Merge & deployment record — session 40579445 (2026-12-07)
+
+[PR #49](https://github.com/snapquast73-boop/LIVPBP2/pull/49) ("Replay Feed: poll every 5 s live / 3 s while a
+review is under way, 3.5 s chime cooldown (delta on top of PRs #47/#48)") merged with `--merge` as
+`b4cae9d`. The `verify` check passed on the PR head (`8240cfe`, 14 s) and on the merge commit; GitHub Pages
+reported `status: "built"`, `error: null` for `b4cae9d`. The deployed
+[Flagged for Review](https://snapquast73-boop.github.io/LIVPBP2/flagged.html?rev=b4cae9d) page serves §16 in
+full, including the two source links, and the deployed pages load the new cadence code. That is GitHub's build
+confirmation plus a fetch of the published page — not an independent browser or live-game latency measurement
+(latency itself is a polling interval, documented in `docs/api-compliance.md`).
+
+Rebase conflicts during this session were confined to `COORDINATION.md` (three times, as PRs #47, #48 and #50
+merged mid-flight) and were resolved by keeping both sessions' rows and records; no other session's work was
+discarded. The earlier full implementation built on this branch was superseded by the merged PRs #47/#48 and
+dropped deliberately, as recorded in the session record above.
