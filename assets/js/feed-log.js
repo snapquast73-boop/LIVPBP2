@@ -51,22 +51,121 @@
     if (gDiff !== 0) return gDiff;
     var abDiff = Number((b && b.atBatIndex) || 0) - Number((a && a.atBatIndex) || 0);
     if (abDiff !== 0) return abDiff;
+    var peA = (a && typeof a.playEventIndex === 'number') ? a.playEventIndex : (a && typeof a.pitchNumber === 'number' ? a.pitchNumber : -1);
+    var peB = (b && typeof b.playEventIndex === 'number') ? b.playEventIndex : (b && typeof b.pitchNumber === 'number' ? b.pitchNumber : -1);
+    if (peB !== peA) return peB - peA;
     return String((b && b.id) || '').localeCompare(String((a && a.id) || ''));
   }
 
+  function earliestTimestamp(tA, tB) {
+    if (!tA) return tB || '';
+    if (!tB) return tA || '';
+    if (tA === tB) return tA;
+    var msA = Date.parse(tA);
+    var msB = Date.parse(tB);
+    if (Number.isFinite(msA) && Number.isFinite(msB)) {
+      return msA <= msB ? tA : tB;
+    }
+    return String(tA) <= String(tB) ? tA : tB;
+  }
+
+  function pickWinner(prev, next) {
+    // A resolved entry (inProgress === false) always supersedes a stale in-progress
+    // copy for the same review ID even if event timestamps match or drift slightly.
+    if (prev.inProgress === true && next.inProgress === false) return next;
+    if (prev.inProgress === false && next.inProgress === true) return prev;
+    var msPrev = Date.parse(entryTime(prev));
+    var msNext = Date.parse(entryTime(next));
+    if (Number.isFinite(msPrev) && Number.isFinite(msNext)) {
+      return msNext >= msPrev ? next : prev;
+    }
+    return String(entryTime(next)) >= String(entryTime(prev)) ? next : prev;
+  }
+
+  function snapshotFromEntry(row) {
+    if (!row) return null;
+    if (!row.description && !row.outcome && !row.scoreActual) return null;
+    return {
+      score: row.scoreActual ? { away: row.scoreActual.away, home: row.scoreActual.home } : null,
+      outs: row.outs === undefined ? null : row.outs,
+      balls: row.balls === undefined ? null : row.balls,
+      strikes: row.strikes === undefined ? null : row.strikes,
+      pitchCount: row.pitchCount === undefined ? null : row.pitchCount,
+      pitcherPitchCount: row.pitcherPitchCount === undefined ? null : row.pitcherPitchCount,
+      batter: (row.batter && typeof row.batter === 'object') ? (row.batter.name || '') : (row.batter || ''),
+      pitcher: (row.pitcher && typeof row.pitcher === 'object') ? (row.pitcher.name || '') : (row.pitcher || ''),
+      event: (row.to && row.to.event) || (row.from && row.from.event) || '',
+      eventType: (row.to && row.to.eventType) || row.eventType || '',
+      description: row.description || '',
+      outcome: row.outcome || '',
+      timestamp: entryTime(row),
+      feedTimecode: row.feedTimecode || '',
+    };
+  }
+
+  function appendHistory(prev, next) {
+    var list = [];
+    var seen = {};
+    function pushStep(step) {
+      if (!step || typeof step !== 'object') return;
+      var sig = [step.outcome || '', step.eventType || '', step.description || '',
+        step.score ? (step.score.away + '-' + step.score.home) : ''].join('|');
+      if (seen[sig]) return;
+      seen[sig] = true;
+      list.push(step);
+    }
+    (Array.isArray(prev.history) ? prev.history : []).forEach(pushStep);
+    (Array.isArray(next.history) ? next.history : []).forEach(pushStep);
+    if (prev.beforeState) pushStep(prev.beforeState);
+    if (next.beforeState) pushStep(next.beforeState);
+    var pSnap = snapshotFromEntry(prev);
+    var nSnap = snapshotFromEntry(next);
+    if (pSnap && nSnap && (pSnap.outcome !== nSnap.outcome || pSnap.description !== nSnap.description ||
+        pSnap.eventType !== nSnap.eventType)) {
+      pushStep(pSnap);
+      pushStep(nSnap);
+    }
+    return list.length > 1 ? list.slice(-10) : (Array.isArray(prev.history) && prev.history.length ? prev.history : undefined);
+  }
+
   /**
-   * Merge two rows for the same id: the newest event state wins, but the
-   * "was the Before-review score observed live?" flag is sticky (once true,
-   * always true), the first-seen time is the earliest, and the event time is
-   * the earliest — so a later poll can never move a row up or down the feed.
+   * Merge two rows for the same id: the resolved / newest event state wins,
+   * while the "was the Before-review score observed live?" flag is sticky,
+   * the initial live-captured `beforeState` is preserved verbatim (never
+   * overwritten by a post-ruling poll), multi-step transitions append to
+   * `history[]`, and the event timestamp stays anchored to the earliest
+   * official value — so a later poll can never move a row up or down the feed.
    */
   function mergeRow(prev, next) {
-    var winner = String(entryTime(next)) >= String(entryTime(prev)) ? next : prev;
+    var winner = pickWinner(prev, next);
     var loser = winner === next ? prev : next;
-    var merged = Object.assign({}, winner);
+    var merged = Object.assign({}, loser, winner);
     if (prev.scoreBeforeObserved === true || next.scoreBeforeObserved === true) {
       merged.scoreBeforeObserved = true;
     }
+    // Preserve earliest live-captured pre-ruling official wording & state.
+    if (prev.beforeState) {
+      merged.beforeState = prev.beforeState;
+    } else if (next.beforeState) {
+      merged.beforeState = next.beforeState;
+    } else if (prev.inProgress === true && next.inProgress === false) {
+      merged.beforeState = snapshotFromEntry(prev);
+    } else if (next.inProgress === true && prev.inProgress === false) {
+      merged.beforeState = snapshotFromEntry(next);
+    }
+    // For multi-step scoring changes (e.g. double -> error -> single), anchor original `from`.
+    if (prev.category === 'scoring_change' && next.category === 'scoring_change' && prev.from) {
+      merged.from = prev.from;
+      if (prev.wasPendingRuling) merged.wasPendingRuling = true;
+    }
+    if (winner.afterState) {
+      merged.afterState = winner.afterState;
+    } else if (merged.inProgress === false && loser.afterState) {
+      merged.afterState = loser.afterState;
+    }
+    var hist = appendHistory(prev, next);
+    if (hist) merged.history = hist;
+
     var seenA = Number(prev.firstSeenAt);
     var seenB = Number(next.firstSeenAt);
     if (Number.isFinite(seenA) && Number.isFinite(seenB)) {
@@ -74,17 +173,11 @@
     } else if (Number.isFinite(seenA) || Number.isFinite(seenB)) {
       merged.firstSeenAt = Number.isFinite(seenA) ? seenA : seenB;
     }
-    var tA = entryTime(prev);
-    var tB = entryTime(next);
-    if (tA && tB && tA !== tB) {
-      var earliest = String(tA) < String(tB) ? tA : tB;
+    var earliest = earliestTimestamp(entryTime(prev), entryTime(next));
+    if (earliest) {
       merged.eventTimestamp = earliest;
       merged.timestamp = earliest;
-    } else if (tA || tB) {
-      merged.eventTimestamp = tA || tB;
-      merged.timestamp = tA || tB;
     }
-    void loser;
     return merged;
   }
 
@@ -176,9 +269,22 @@
     merged.order = base.order.concat(incoming.order.filter(function (k) {
       return base.order.indexOf(k) === -1;
     }));
-    merged.snapshots = Object.assign({}, incoming.snapshots, base.snapshots);
-    merged.irregularities = Object.assign({}, incoming.irregularities, base.irregularities);
-    merged.grace = Object.assign({}, incoming.grace, base.grace);
+    var mergedSnaps = Object.assign({}, base.snapshots);
+    Object.keys(incoming.snapshots || {}).forEach(function (gpk) {
+      var prevS = mergedSnaps[gpk];
+      var nextS = incoming.snapshots[gpk];
+      if (prevS && typeof prevS === 'object' && nextS && typeof nextS === 'object') {
+        var plays = (prevS.plays || nextS.plays)
+          ? Object.assign({}, prevS.plays || {}, nextS.plays || {})
+          : undefined;
+        mergedSnaps[gpk] = Object.assign({}, prevS, nextS, plays !== undefined ? { plays: plays } : {});
+      } else if (nextS !== undefined) {
+        mergedSnaps[gpk] = nextS;
+      }
+    });
+    merged.snapshots = mergedSnaps;
+    merged.irregularities = Object.assign({}, base.irregularities, incoming.irregularities);
+    merged.grace = Object.assign({}, base.grace, incoming.grace);
     merged.settled = base.settled.concat(incoming.settled.filter(function (k) {
       return base.settled.indexOf(k) === -1;
     }));
@@ -202,17 +308,20 @@
   }
 
   function probeServer(dateStr) {
-    if (serverAvailable !== null) return Promise.resolve(serverAvailable);
+    // Only short-circuit when the server was already confirmed unavailable
+    // (static GitHub Pages hosting). When available, always fetch the requested date.
+    if (serverAvailable === false) return Promise.resolve(null);
     return fetch(endpoint('/api/feed-log?date=' + encodeURIComponent(dateStr)), {
       headers: { Accept: 'application/json' },
     }).then(function (res) {
       if (!res.ok) throw new Error('HTTP ' + res.status);
       return res.json();
     }).then(function (payload) {
-      serverAvailable = !!(payload && payload.v === 1);
-      return payload;
+      var valid = !!(payload && payload.v === 1);
+      if (serverAvailable === null) serverAvailable = valid;
+      return valid ? payload : null;
     }).catch(function () {
-      serverAvailable = false;
+      if (serverAvailable === null) serverAvailable = false;
       return null;
     });
   }

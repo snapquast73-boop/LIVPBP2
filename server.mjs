@@ -126,23 +126,46 @@ function mergeFeedLogPayloads(existing, incoming, dateStr) {
       entryMap.set(k, e);
       if (!orderList.includes(k)) orderList.push(k);
     } else if (typeof e.id === 'string' && !e.review && !prev.review) {
-      // Flat FeedLog entry shape: newest timestamp wins, preserving earlier fields as fallback.
-      const prevTs = String(prev.timestamp || '');
-      const nextTs = String(e.timestamp || '');
-      // Choose the copy to keep by OBSERVATION time, not by `timestamp`: the
-      // timestamp is the event's official clock and is shared by every copy of the
-      // same event, so it cannot tell a newer poll from an older one.
+      // Flat FeedLog entry shape: resolved supersedes inProgress; otherwise
+      // choose by OBSERVATION time (observedAt) rather than shared official event
+      // clock, falling back to timestamp for legacy rows. Always preserve sticky
+      // live observation flag, initial live `beforeState`, earliest eventTime, and id.
+      const prevTime = String(prev.eventTimestamp || prev.timestamp || '');
+      const nextTime = String(e.eventTimestamp || e.timestamp || '');
+      const prevMs = Date.parse(prevTime);
+      const nextMs = Date.parse(nextTime);
       const prevSeen = Date.parse(prev.observedAt || '');
       const nextSeen = Date.parse(e.observedAt || '');
-      let incomingWins;
-      if (Number.isFinite(prevSeen)) incomingWins = !Number.isFinite(nextSeen) || nextSeen >= prevSeen;
-      else if (Number.isFinite(nextSeen)) incomingWins = true;
-      else incomingWins = nextTs >= prevTs;   // legacy rows with no observedAt
-      const mergedFlat = incomingWins ? { ...prev, ...e } : { ...e, ...prev };
-      // The id IS the merge identity. A retired nested { gamePk, review } entry
-      // carries no id, so letting its fields win used to blank this row's id —
-      // the client then dropped the row on its next read (silent data loss).
-      mergedFlat.id = k;
+      let winner;
+      if (prev.inProgress === true && e.inProgress === false) {
+        winner = e;
+      } else if (prev.inProgress === false && e.inProgress === true) {
+        winner = prev;
+      } else if (Number.isFinite(prevSeen) && Number.isFinite(nextSeen)) {
+        winner = nextSeen >= prevSeen ? e : prev;
+      } else if (Number.isFinite(nextSeen)) {
+        winner = e;
+      } else if (Number.isFinite(prevSeen)) {
+        winner = e;
+      } else if (Number.isFinite(prevMs) && Number.isFinite(nextMs)) {
+        winner = nextMs >= prevMs ? e : prev;
+      } else {
+        winner = nextTime >= prevTime ? e : prev;
+      }
+      const loser = winner === e ? prev : e;
+      const mergedFlat = { ...loser, ...winner, id: k };
+      if (prev.scoreBeforeObserved === true || e.scoreBeforeObserved === true) {
+        mergedFlat.scoreBeforeObserved = true;
+      }
+      if (prev.beforeState) mergedFlat.beforeState = prev.beforeState;
+      else if (e.beforeState) mergedFlat.beforeState = e.beforeState;
+      if (prevTime && nextTime && prevTime !== nextTime) {
+        const earliest = (Number.isFinite(prevMs) && Number.isFinite(nextMs))
+          ? (prevMs <= nextMs ? prevTime : nextTime)
+          : (prevTime <= nextTime ? prevTime : nextTime);
+        mergedFlat.eventTimestamp = earliest;
+        mergedFlat.timestamp = earliest;
+      }
       entryMap.set(k, mergedFlat);
     } else if (!prev.review) {
       // A retired nested { gamePk, review } entry arriving over an existing FLAT
@@ -308,6 +331,134 @@ function writeLogToDisk(dateStr, payload) {
   }
 }
 
+/* --------------------------------------------- isolated scoring log storage
+ * Kept completely separate from feed-log-*.json and sseClients so scoring-log
+ * writes/clears/streams can never affect live alert feed persistence or pushes.
+ */
+const scoringSseClients = new Set(); // { res, date }
+
+function getScoringLogFilePath(dateStr) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return null;
+  return path.join(DATA_DIR, `scoring-log-${dateStr}.json`);
+}
+
+function readScoringLogFromDisk(dateStr) {
+  const filePath = getScoringLogFilePath(dateStr);
+  if (!filePath || !fs.existsSync(filePath)) return null;
+  try {
+    return JSON.parse(fs.readFileSync(filePath, 'utf8'));
+  } catch (err) {
+    console.warn(`[server] corrupt scoring log for ${dateStr}, ignoring:`, err.message);
+    return null;
+  }
+}
+
+function isScoringRow(row) {
+  return Boolean(
+    row && typeof row === 'object' && typeof row.id === 'string' && row.id &&
+    (row.category === 'os_pending' || row.category === 'scoring_change')
+  );
+}
+
+function mergeScoringLogPayloads(existing, incoming, dateStr) {
+  const now = Date.now();
+  const prevEntries = (existing && Array.isArray(existing.entries)) ? existing.entries.filter(isScoringRow) : [];
+  const nextEntries = (incoming && Array.isArray(incoming.entries)) ? incoming.entries.filter(isScoringRow) : [];
+  const clearedSet = new Set([
+    ...((existing && Array.isArray(existing.clearedIds)) ? existing.clearedIds : []),
+    ...((incoming && Array.isArray(incoming.clearedIds)) ? incoming.clearedIds : []),
+  ].filter((id) => typeof id === 'string' && id));
+
+  const byId = new Map();
+  prevEntries.concat(nextEntries).forEach((row) => {
+    const prev = byId.get(row.id);
+    if (!prev) {
+      byId.set(row.id, row);
+      return;
+    }
+    const prevTime = String(prev.eventTimestamp || prev.timestamp || '');
+    const nextTime = String(row.eventTimestamp || row.timestamp || '');
+    const prevMs = Date.parse(prevTime);
+    const nextMs = Date.parse(nextTime);
+    let winner = (Number.isFinite(prevMs) && Number.isFinite(nextMs))
+      ? (nextMs >= prevMs ? row : prev)
+      : (nextTime >= prevTime ? row : prev);
+    if (prev.category === 'os_pending' && row.category === 'scoring_change') winner = row;
+    if (prev.inProgress === true && row.inProgress === false) winner = row;
+    const loser = winner === row ? prev : row;
+    const merged = { ...loser, ...winner };
+    if (prev.beforeState) merged.beforeState = prev.beforeState;
+    if (prev.category === 'scoring_change' && row.category === 'scoring_change' && prev.from) {
+      merged.from = prev.from;
+    }
+    if (prev.wasPendingRuling || row.wasPendingRuling) merged.wasPendingRuling = true;
+    if (prevTime && nextTime && prevTime !== nextTime) {
+      const earliest = (Number.isFinite(prevMs) && Number.isFinite(nextMs))
+        ? (prevMs <= nextMs ? prevTime : nextTime)
+        : (prevTime <= nextTime ? prevTime : nextTime);
+      merged.eventTimestamp = earliest;
+      merged.timestamp = earliest;
+    }
+    byId.set(row.id, merged);
+  });
+
+  const entries = [...byId.values()].sort((a, b) => {
+    const ta = Date.parse(a.eventTimestamp || a.timestamp || '');
+    const tb = Date.parse(b.eventTimestamp || b.timestamp || '');
+    if (Number.isFinite(ta) && Number.isFinite(tb) && tb !== ta) return tb - ta;
+    return String(b.id).localeCompare(String(a.id));
+  }).slice(0, 500);
+
+  return {
+    v: 1,
+    date: dateStr,
+    savedAt: now,
+    entries,
+    clearedIds: [...clearedSet].slice(-500),
+  };
+}
+
+function broadcastScoringLog(dateStr, payload) {
+  if (!scoringSseClients.size) return 0;
+  let body;
+  try {
+    body = JSON.stringify(payload);
+  } catch (_) {
+    return 0;
+  }
+  const frame = `event: scoring-log\ndata: ${body}\n\n`;
+  let sent = 0;
+  scoringSseClients.forEach((client) => {
+    if (client.date !== dateStr) return;
+    if (sseWrite(client.res, frame)) sent += 1;
+  });
+  return sent;
+}
+
+function writeScoringLogToDisk(dateStr, payload) {
+  const filePath = getScoringLogFilePath(dateStr);
+  if (!filePath) return false;
+  try {
+    const existing = readScoringLogFromDisk(dateStr);
+    const merged = mergeScoringLogPayloads(existing, payload, dateStr);
+    const tempPath = `${filePath}.tmp.${Date.now()}`;
+    fs.writeFileSync(tempPath, JSON.stringify(merged, null, 2), 'utf8');
+    fs.renameSync(tempPath, filePath);
+
+    const indexPath = path.join(DATA_DIR, 'scoring-log-index.json');
+    let index = {};
+    if (fs.existsSync(indexPath)) {
+      try { index = JSON.parse(fs.readFileSync(indexPath, 'utf8')) || {}; } catch (_) {}
+    }
+    index[dateStr] = merged.savedAt;
+    fs.writeFileSync(indexPath, JSON.stringify(index, null, 2), 'utf8');
+    return merged;
+  } catch (err) {
+    console.error(`[server] failed to write scoring log for ${dateStr}:`, err);
+    return false;
+  }
+}
+
 const server = http.createServer((req, res) => {
   // CORS Preflight
   if (req.method === 'OPTIONS') {
@@ -444,6 +595,103 @@ const server = http.createServer((req, res) => {
     return;
   }
 
+  // --- Isolated Official Scoring Log API Endpoints ---
+
+  if (pathname === '/api/scoring-log/stream' && req.method === 'GET') {
+    const dateStr = reqUrl.searchParams.get('date');
+    if (!dateStr || !/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
+      sendError(res, 400, 'date query parameter in YYYY-MM-DD format is required');
+      return;
+    }
+    res.writeHead(200, {
+      'Content-Type': 'text/event-stream; charset=utf-8',
+      'Cache-Control': 'no-cache, no-transform',
+      Connection: 'keep-alive',
+      'X-Accel-Buffering': 'no',
+      'Access-Control-Allow-Origin': '*',
+    });
+    sseWrite(res, `retry: 3000\nevent: connected\ndata: {"date":"${dateStr}"}\n\n`);
+    if (typeof res.flushHeaders === 'function') res.flushHeaders();
+    const client = { res, date: dateStr };
+    scoringSseClients.add(client);
+    const heartbeat = setInterval(() => { sseWrite(res, ': hb\n\n'); }, 20000);
+    if (typeof heartbeat.unref === 'function') heartbeat.unref();
+    const cleanup = () => {
+      clearInterval(heartbeat);
+      scoringSseClients.delete(client);
+    };
+    req.on('close', cleanup);
+    req.on('error', cleanup);
+    res.on('error', cleanup);
+    const current = readScoringLogFromDisk(dateStr);
+    if (current) {
+      try {
+        sseWrite(res, `event: scoring-log\ndata: ${JSON.stringify(current)}\n\n`);
+      } catch (_) { /* ignore */ }
+    }
+    return;
+  }
+
+  if (pathname === '/api/scoring-log/dates' && req.method === 'GET') {
+    try {
+      const files = fs.readdirSync(DATA_DIR)
+        .filter((f) => /^scoring-log-\d{4}-\d{2}-\d{2}\.json$/.test(f))
+        .map((f) => f.slice('scoring-log-'.length, -'.json'.length))
+        .sort()
+        .reverse();
+      sendJSON(res, 200, { dates: files });
+    } catch (err) {
+      sendError(res, 500, `Failed to list scoring log dates: ${err.message}`);
+    }
+    return;
+  }
+
+  if (pathname === '/api/scoring-log' && req.method === 'GET') {
+    const dateStr = reqUrl.searchParams.get('date');
+    if (!dateStr || !/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
+      sendError(res, 400, 'date query parameter in YYYY-MM-DD format is required');
+      return;
+    }
+    const existing = readScoringLogFromDisk(dateStr);
+    sendJSON(res, 200, existing || { v: 1, date: dateStr, savedAt: 0, entries: [], clearedIds: [] });
+    return;
+  }
+
+  if (pathname === '/api/scoring-log' && req.method === 'POST') {
+    let body = '';
+    let aborted = false;
+    const maxBytes = 10 * 1024 * 1024;
+    req.on('data', (chunk) => {
+      body += chunk;
+      if (body.length > maxBytes) {
+        aborted = true;
+        sendError(res, 413, 'Payload too large');
+        req.destroy();
+      }
+    });
+    req.on('end', () => {
+      if (aborted) return;
+      try {
+        const payload = JSON.parse(body);
+        const dateStr = payload && payload.date;
+        if (!dateStr || !/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
+          sendError(res, 400, 'payload.date in YYYY-MM-DD format is required');
+          return;
+        }
+        const saved = writeScoringLogToDisk(dateStr, payload);
+        if (saved) {
+          broadcastScoringLog(dateStr, saved);
+          sendJSON(res, 200, { ok: true, date: dateStr, entriesCount: saved.entries.length, savedAt: saved.savedAt });
+        } else {
+          sendError(res, 500, 'Failed to save scoring log to disk');
+        }
+      } catch (err) {
+        sendError(res, 400, `JSON parse error: ${err.message}`);
+      }
+    });
+    return;
+  }
+
   // --- Static File Serving ---
   if (req.method !== 'GET' && req.method !== 'HEAD') {
     sendError(res, 405, 'Method not allowed');
@@ -462,6 +710,8 @@ const server = http.createServer((req, res) => {
   if (safePath === '/' || safePath === '') safePath = '/index.html';
   if (safePath === '/reviews') safePath = '/reviews.html';
   if (safePath === '/game') safePath = '/game.html';
+  if (safePath === '/scoring') safePath = '/scoring.html';
+  if (safePath === '/flagged') safePath = '/flagged.html';
 
   const filePath = path.resolve(REPO_DIR, '.' + (safePath.startsWith('/') || safePath.startsWith('\\') ? safePath : '/' + safePath));
 
