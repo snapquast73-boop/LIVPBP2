@@ -1209,6 +1209,109 @@
 
 <footer class="site-footer">
 
+    <section class="panel" id="session-1088becd">
+      <div class="panel-title">18 · Feed repaint stability and two server merge defects (session 1088becd, 2026-12-07)</div>
+
+      <p class="muted">
+        <strong>Scope note — most of this report was already shipped.</strong> This session independently
+        built the full Alert Updates change set, then found that sessions <code>3c8bf461</code> (PR #47),
+        <code>01b2ae54</code> (PR #48) and <code>40579445</code> (PR #49) had already merged the same work into
+        <code>main</code>: event-time ordering
+        (<code>FeedLog.compareEntriesNewestFirst</code>), removal of the raw-payload / "before-review was not
+        observed" tracker text, the separate persistent
+        <code>ScoringLog</code> store, faster polling (5 s live / 3 s under review) and the ~3 s raindrop chime.
+        Following the board's duplicate-work rule, <strong>this branch was reset onto <code>main</code> and none
+        of that work was re-applied or overwritten.</strong> What follows is only the delta that was still
+        missing. The earlier duplicate implementation is preserved for reference on branch
+        <code>arena/1088becd-livpbp2</code> at tag <code>backup/session-1088becd-430fe16</code>.
+      </p>
+
+      <p class="muted">
+        <strong>Verification limit, stated up front.</strong> This session's sandbox could reach only
+        <code>github.com</code> and <code>registry.npmjs.org</code>; every request to
+        <code>statsapi.mlb.com</code> / <code>www.mlb.com</code> failed at the TLS handshake. <strong>No live
+        response was re-fetched and nothing below is claimed as re-verified against an official source.</strong>
+        Both items below are defects in this repository's own code and data handling, so they are demonstrated
+        by reproduction and by network-free tests, which is the appropriate evidence for them.
+      </p>
+
+      <div class="scroll-x">
+        <table class="linescore-table">
+          <thead>
+            <tr><th>Item</th><th>What was wrong</th><th>Fix</th><th>Evidence</th><th>Source</th></tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>The feed still felt like it was "jumping" even after the sort was fixed.</td>
+              <td><code>renderFeed()</code> set <code>innerHTML</code> on <strong>every</strong> scan. With a
+              3–5 s poll that rebuilt every card several times a minute, destroying scroll position, text
+              selection and any open focus — the visible symptom reported, independent of ordering. The
+              scoring-log table had the same pattern.</td>
+              <td><code>FeedLog.orderChanged(prevIds, rows)</code> compares the painted id sequence with the new
+              one. The alert feed and the scoring table now repaint only when the order actually changed; the
+              cache is cleared on a date change so a new date always paints.</td>
+              <td>Reproduced in jsdom: new render check "replay feed does not repaint when a poll adds nothing
+              new" marks the painted nodes and asserts the same DOM nodes survive a refresh with unchanged data
+              (<code>tools/page-render-test.mjs</code>, 9 pages / 0 failed). Two unit checks in
+              <code>tools/reviews-feed-test.mjs</code> ("orderChanged only reports a change …", "a later poll of
+              the same event never moves it").</td>
+              <td>— (a defect in this repository's rendering; no official source applies)</td>
+            </tr>
+            <tr>
+              <td>Silent data loss in the optional server: a retired-shape entry blanked a flat row's <code>id</code>.</td>
+              <td>In <code>POST /api/feed-log</code>, a flat row and a retired nested
+              <code>{ gamePk, review }</code> entry can resolve to the same merge key. The legacy branch replaced
+              the row wholesale, so the flat row's <code>id</code> disappeared. The browser client drops any row
+              without a string <code>id</code>, so that entry vanished on the next read — with no error anywhere.
+              <strong>Reproduced on <code>main</code> before the fix:</strong> the row came back as
+              <code>{"gamePk":"x:1","review":{…}}</code>, no <code>id</code>.</td>
+              <td>The legacy branch now <em>annotates</em> a flat row instead of replacing it, and the merge key is
+              forced back onto the row (<code>mergedFlat.id = k</code>, <code>id: k</code> in the legacy merge), so
+              a row can never lose its identity.</td>
+              <td>Reproduced against a live <code>server.mjs</code> on this machine, then fixed and re-run in the
+              same shell; pinned by the new server check "a retired nested entry cannot blank the id of a flat row"
+              (<code>tools/server-test.mjs</code>, 8/8).</td>
+              <td>—</td>
+            </tr>
+            <tr>
+              <td>A newer observation of the same event could lose to an older one.</td>
+              <td>The server chose which copy of a row to keep by comparing <code>timestamp</code> — but on
+              <code>main</code> that is the event's official clock, identical on every copy, so the comparison
+              could not tell a newer poll from an older one. A late-arriving stale copy could overwrite a resolved
+              ruling with "Under Review".</td>
+              <td>The surviving copy is chosen by <code>observedAt</code> (the observation time), falling back to
+              <code>timestamp</code> only for legacy rows that have no <code>observedAt</code>. The event clock is
+              never rewritten.</td>
+              <td>Server check "a newer observation wins even when the event clock is older"
+              (<code>tools/server-test.mjs</code>, 8/8).</td>
+              <td>—</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="panel-title">18a · Checks run on this tree</div>
+      <p class="muted small">
+        <code>npm test</code>: review-test 16 · hit-model-test 23 · reviews-feed-test 10 · scoring-log-test 10 ·
+        feed-fields-test 9 · page-render-test 9 pages / 0 failed · empty-state-test 3 · link-check clean.
+        <code>node tools/server-test.mjs</code>: 8/8 (starts the real server on a random port).
+        <code>python3 tools/check-local-links.py</code> clean; <code>node --check</code> clean on every script and
+        on <code>server.mjs</code>. Every check is network-free.
+      </p>
+
+      <div class="panel-title">18b · Still unverified (carried forward, not resolved here)</div>
+      <ul>
+        <li>Everything listed in §15c: whether <code>about.endTime</code> is populated for every play, whether a
+        pitch event carries its own clock, whether the live cadence trips a rate limit, and any live behaviour of
+        game <code>823088</code>. This session could not fetch any of it either.</li>
+        <li>The audible quality of the ~3 s raindrop is a human judgement; press <strong>Test sound</strong> on the
+        <a href="reviews.html">Replay Feed</a>.</li>
+        <li>Whether <code>orderChanged</code> should also repaint when a row's <em>content</em> changes but the
+        order does not — it deliberately does not, to keep the list still; the trade-off is that an updated
+        outcome on an existing row shows at the next order change. <strong>Decision requested.</strong></li>
+      </ul>
+    </section>
+
 <footer class="site-footer">
       <p>
         Unofficial fan project. Not affiliated with MLB or MLB Advanced Media.
