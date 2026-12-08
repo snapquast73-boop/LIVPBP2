@@ -258,4 +258,76 @@ check('head-to-head selection is independent of the type order in the payload', 
   assert.deepEqual(a, b);
 });
 
+check('estimateRemainingPAs reads liveData.linescore.scheduledInnings (7-inning doubleheader)', () => {
+  const sevenInn = {
+    gameData: { game: {}, status: { abstractGameState: 'Live' } },
+    liveData: { linescore: { currentInning: 6, scheduledInnings: 7 } },
+  };
+  const nineInn = {
+    gameData: { game: {}, status: { abstractGameState: 'Live' } },
+    liveData: { linescore: { currentInning: 6, scheduledInnings: 9 } },
+  };
+  assert.equal(Props.estimateRemainingPAs(sevenInn), 1);
+  assert.equal(Props.estimateRemainingPAs(nineInn), 2);
+});
+
+async function checkAsync(name, fn) {
+  try {
+    await fn();
+    passed += 1;
+    console.log('ok   ' + name);
+  } catch (err) {
+    console.error('FAIL ' + name + '\n     ' + err.message);
+    process.exitCode = 1;
+  }
+}
+
+await checkAsync('buildForecast reads gameData.datetime.officialDate when gameData.gameDate is absent', async () => {
+  const srcFeed = {
+    gameData: {
+      game: { pk: 824027, season: '2026' },
+      datetime: { officialDate: '2026-06-01', dateTime: '2026-06-02T01:38:00Z' },
+      status: { abstractGameState: 'Live' },
+    },
+    liveData: {
+      linescore: { currentInning: 1, scheduledInnings: 9 },
+      plays: {
+        allPlays: [],
+        currentPlay: {
+          count: { balls: 0, strikes: 0, outs: 0 },
+          matchup: {
+            batter: { id: 100, fullName: 'Test Batter' },
+            pitcher: { id: 200, fullName: 'Test Pitcher' },
+            batSide: { code: 'R' },
+            pitchHand: { code: 'R' },
+          },
+        },
+      },
+    },
+  };
+  const savedGet = ctx.MLBAPI.getPlayerStats;
+  const savedVs = ctx.MLBAPI.getVsPlayer;
+  const priorOnly = [
+    { date: '2026-05-30', stat: { atBats: 4, hits: 1 } },
+    { date: '2026-05-29', stat: { atBats: 4, hits: 1 } },
+    { date: '2026-05-28', stat: { atBats: 4, hits: 1 } },
+  ];
+  const withSameDay = [{ date: '2026-06-01', stat: { atBats: 20, hits: 20 } }, ...priorOnly];
+  ctx.MLBAPI.getVsPlayer = async () => ({ stats: [] });
+  try {
+    ctx.MLBAPI.getPlayerStats = async () => ({
+      stats: [{ type: { displayName: 'gameLog' }, splits: withSameDay }],
+    });
+    const fWith = await Props.buildForecast(srcFeed);
+    ctx.MLBAPI.getPlayerStats = async () => ({
+      stats: [{ type: { displayName: 'gameLog' }, splits: priorOnly }],
+    });
+    const fPrior = await Props.buildForecast(srcFeed);
+    assert.equal(fWith.perPA, fPrior.perPA, 'same-day modeled game must be excluded via gameData.datetime.officialDate');
+  } finally {
+    ctx.MLBAPI.getPlayerStats = savedGet;
+    ctx.MLBAPI.getVsPlayer = savedVs;
+  }
+});
+
 console.log('\nhit-model-test: ' + passed + ' checks passed');

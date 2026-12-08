@@ -67,11 +67,13 @@
   function loadCurrentDate() {
     snapshots = {};
     log = ScoringLog.loadDate(currentDate, function (merged) {
+      if (typeof document === 'undefined' || !document) return;
       log = merged;
       refreshSavedDates();
       renderAll();
       if (ScoringLog.isServerAvailable()) {
         ScoringLog.subscribe(currentDate, function (incoming) {
+          if (typeof document === 'undefined' || !document) return;
           if (incoming.date && incoming.date !== currentDate) return;
           log = ScoringLog.mergeLogs(log || ScoringLog.loadDate(currentDate), incoming, { respectCleared: true });
           refreshSavedDates();
@@ -243,6 +245,7 @@
   }
 
   function refreshSavedDates() {
+    if (typeof document === 'undefined' || !document) return;
     var sel = document.getElementById('saved-dates-select');
     if (!sel) return;
     var dates = ScoringLog.listSavedDates();
