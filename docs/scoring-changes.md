@@ -49,31 +49,41 @@ Limits, stated plainly:
 
 | Surface | What is shown |
 | --- | --- |
-| `reviews.html` → **✏️ Official Scoring — Pending & Changes** section | every observed pending ruling and change for the date in a table (event time, game, inning, batter vs pitcher, type, initial call, final ruling, score after, MLB feed source link), sorted by official event time, most recent first |
-| `reviews.html` → **✏️ Scoring Changes** tab | the same changes inline with the review feed |
+| `scoring.html` (**📋 Official Scoring Log** standalone subpage) | dedicated, isolated archive page with saved-dates picker, filter tabs (`All`, `Pending Rulings`, `Pending → Resolved`, `Scoring Changes`), exact official **Before & After** wording/state, JSON + RFC 4180 CSV export, strict JSON import, optional independent Live Monitor, cross-tab `storage` sync, and official MLB API capture guide — every row links its official MLB feed |
+| `reviews.html` → **✏️ Official Scoring — Pending & Changes** section | inline summary table for the active date (event time, game, inning, batter vs pitcher, type, initial call, final ruling, score after, MLB feed source link) with JSON/CSV export, clear-date (`clearedIds`-protected so cleared rows stay cleared), and link to `scoring.html` |
+| `reviews.html` → **⏳ Scorer Pending** &amp; **✏️ Scoring Changes** tabs | pending rulings and scoring changes inline with the review feed (Cards or Table view) |
 | `reviews.html` → **All** tab | the same rows inline with the review feed |
-| `game.html` → **Challenges & Reviews** tab | each game's reviews, pending rulings and in-memory scoring changes for that game |
-| `index.html` → game cards | `✏️ N scoring change(s)` badge, read from the persisted feed log for that date |
+| `game.html` → **Challenges & Reviews** tab | each game's reviews, pending rulings and live scoring changes (mirrored fail-open to `ScoringLog`) |
+| `index.html` → game cards | `✏️ N scoring change(s)` badge, deduplicated across both `FeedLog` and `ScoringLog` for that date |
 
 ## Persistence (separate scoring log)
 
-Pending rulings and scoring changes are dual-written to a **separate** scoring
-log (`assets/js/scoring-log.js`, `localStorage` prefix `livpbp_scoring_log_`,
-newest 30 dates, 500 rows per date) in addition to the alert feed log. The
-scoring log has its own envelope, sort and storage key, and its writes are
-wrapped in `try/catch` so a scoring-log failure can never break or reorder the
-alert feed — the two systems share no mutable state. The section survives a
-page refresh because it lives in `localStorage`; it offers a JSON export
-(`⬇ Export JSON`) and a per-date clear. On GitHub Pages only the
-`localStorage` layer exists (the optional `server.mjs` does not run there),
-which is why both logs fail open instead of breaking the page. When
-`server.mjs` is running, the alert feed log (which also carries the scoring
-rows) is additionally persisted in `data/feed-log-<date>.json` with a
-server-sent-events push to every other open page.
+Pending rulings and scoring changes are dual-written via `ScoringLog.recordBatch()`
+to a **separate** scoring log (`assets/js/scoring-log.js`, `localStorage` prefix
+`livpbp_scoring_log_`, newest 30 dates, 500 rows per date, including `clearedIds`
+so dismissed rows do not return on the next poll). Its writes are wrapped in
+`try/catch` so a scoring-log failure can never break or reorder the alert feed —
+the two systems share no mutable state. Open tabs stay synchronized via `window`
+`storage` events. On GitHub Pages only the `localStorage` layer exists; when the
+optional `server.mjs` is running, `ScoringLog` additionally syncs with its own
+**isolated** endpoints (`GET/POST /api/scoring-log`, `GET /api/scoring-log/dates`,
+`GET /api/scoring-log/stream` SSE) persisted atomically to
+`data/scoring-log-<date>.json` without ever touching `data/feed-log-<date>.json`.
 
-## Event times
+## Live completion guard & event times
+
+Ordinary in-progress plate appearances that finish for the first time (no prior
+`result.eventType` and not marked `os_ruling_pending_*`) are **ignored** by
+`Reviews.diffSnapshots` so live games never generate false scoring changes on
+routine at-bats. When a play marked `os_ruling_pending_primary` or
+`os_ruling_pending_prior` (checked on both `playEvents[].details.eventType` and
+`play.result.eventType`) resolves into a final classification, it is logged with
+`wasPendingRuling: true` and exact Before & After official wording.
 
 Every scoring row is timestamped by the **play's official event time**
-(`about.endTime` / `about.startTime` from the feed), never by the poll time —
-so rows sort by when the play happened and never jump when a later poll
-updates a ruling. The table shows the event time to the second.
+(`playEvents[i].endTime`/`startTime`, `about.endTime`/`startTime`, or official
+`metaData.timeStamp`), never by the poll retrieval time (`detectedAt` is stored
+separately) — so rows sort deterministically by when the play happened and never
+jump when a later poll updates a ruling. Multi-step reclassifications (e.g.
+`double → field_error → single`) preserve the original `from` call and full
+`history[]`.

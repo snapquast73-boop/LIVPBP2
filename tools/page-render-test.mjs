@@ -316,6 +316,58 @@ await run('replay feed does not repaint when a poll adds nothing new', async () 
   page.win.close();
 });
 
+await run('scoring.html renders persisted Official Scoring Log entries with per-row source links', async () => {
+  const page = await renderPage('scoring.html', {
+    query: '?date=2026-09-10',
+    until: (win) => () => (win.document.getElementById('scoring-stats').textContent || '').includes('Total Logged'),
+  });
+  const win = page.win;
+  const doc = win.document;
+  win.ScoringLog.recordBatch('2026-09-10', [{
+    id: '823088:19:score',
+    gamePk: 823088,
+    awayAbbr: 'TEX',
+    homeAbbr: 'SEA',
+    inning: 5,
+    halfInning: 'bottom',
+    atBatIndex: 19,
+    batter: 'Cal Raleigh',
+    pitcher: 'Nathan Eovaldi',
+    category: 'scoring_change',
+    wasPendingRuling: true,
+    from: { event: 'Official Scorer Ruling Pending', description: 'Sharp grounder; ruling pending.' },
+    to: { event: 'Field Error', description: 'Reaches on fielding error by shortstop.' },
+    scoreBefore: { away: 1, home: 2 },
+    scoreActual: { away: 1, home: 2 },
+    eventTimestamp: '2026-09-10T21:03:15Z',
+    timestamp: '2026-09-10T21:03:15Z',
+  }]);
+  // Re-navigate to same date to simulate refresh restore from localStorage.
+  doc.getElementById('date-picker').value = '2026-09-10';
+  win.ScoringPage.pickDate();
+  const body = doc.getElementById('scoring-table-body').textContent;
+  assert.match(body, /Cal Raleigh vs Nathan Eovaldi/);
+  assert.match(body, /Sharp grounder; ruling pending\./);
+  assert.match(body, /Reaches on fielding error by shortstop\./);
+  assert.ok(doc.querySelector('#scoring-table-body a[href*="statsapi.mlb.com/api/v1.1/game/823088/feed/live"]'),
+    'scoring table row must link its official MLB feed');
+  assert.deepEqual(page.errors, [], 'scoring.html must not log errors');
+  page.win.close();
+});
+
+await run('replay feed switches cleanly between Cards and Table views and offers Test Sound', async () => {
+  const page = await renderPage('reviews.html', {
+    query: '?date=2026-06-01',
+    until: (win) => () => (win.document.getElementById('feed-list').textContent || '').includes('@'),
+  });
+  const doc = page.win.document;
+  assert.ok(doc.getElementById('sound-test-btn'), 'Test Sound button must exist');
+  doc.getElementById('view-table-btn').dispatchEvent(new page.win.Event('click', { bubbles: true }));
+  assert.ok(doc.querySelector('#feed-list table'), 'Table view renders a table');
+  assert.ok(doc.querySelector('#feed-list table a[href*="statsapi.mlb.com"]'), 'Table rows carry MLB feed links');
+  page.win.close();
+});
+
 openWindows.forEach((win) => { try { win.close(); } catch (err) { /* ignore */ } });
 console.log('\npage-render-test: ' + passed + ' pages checked, ' + failures.length + ' failed');
 process.exit(failures.length ? 1 : 0);

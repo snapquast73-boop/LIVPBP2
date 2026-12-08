@@ -14,8 +14,10 @@
   'use strict';
 
   var LIVE_POLL_MS = 3000;
+  var REVIEW_POLL_MS = 1500;
   var IDLE_POLL_MS = 30000;
   var FINAL_POLL_MS = 30000;
+  var FULL_REFRESH_EVERY_PATCHES = 30;
 
   var gamePk = null;
   var pollTimer = null;
@@ -23,10 +25,14 @@
   var countdown = 0;
   var lastSignature = '';
   var lastFeed = null;
+  var lastTimecode = '';
+  var patchCount = 0;
+  var lastTransport = 'full';
   var lastReviews = [];
   var lastScoringChanges = [];
   var lastSnapshot = null;
   var observedReviewIds = {}; // id -> true once seen live (in progress)
+  var liveBeforeStates = {};  // id -> immutable official beforeState captured live
   var started = false;
   var latestRequest = 0;
   var registryReady = Promise.resolve();
@@ -48,7 +54,7 @@
       .catch(function (err) { console.warn('gameStatus registry unavailable', err); });
     var refreshBtn = document.getElementById('refresh-btn');
     if (refreshBtn) {
-      refreshBtn.addEventListener('click', function () { loadGame(); });
+      refreshBtn.addEventListener('click', function () { loadGame(true); });
     }
     document.addEventListener('visibilitychange', function () {
       if (document.hidden) stopTimer();
@@ -124,23 +130,68 @@
   function pollDelay(feed) {
     var state = (feed && feed.gameData && feed.gameData.status &&
       feed.gameData.status.abstractGameState) || 'Preview';
-    if (state === 'Live') return LIVE_POLL_MS;
+    if (state === 'Live') {
+      var activeReview = lastReviews.some(function (r) { return r && r.inProgress === true; });
+      return activeReview ? REVIEW_POLL_MS : LIVE_POLL_MS;
+    }
     if (state === 'Final') return FINAL_POLL_MS;
     return IDLE_POLL_MS;
   }
 
-  function loadGame() {
+  /**
+   * Fetch the latest feed using incremental RFC 6902 `diffPatch` whenever a
+   * prior `metaData.timeStamp` is held (periodically resyncing with a full
+   * snapshot every 30 patches, and silently falling back to full `getGameLive`
+   * if `diffPatch` is unavailable or fails to apply).
+   */
+  function fetchLatestFeed(forceFull) {
+    var canPatch = !forceFull &&
+      lastFeed &&
+      lastTimecode &&
+      patchCount < FULL_REFRESH_EVERY_PATCHES &&
+      typeof MLBAPI.getGameDiffPatch === 'function' &&
+      typeof MLBAPI.applyDiffPatch === 'function';
+    if (!canPatch) {
+      patchCount = 0;
+      lastTransport = 'full';
+      return MLBAPI.getGameLive(gamePk);
+    }
+    return MLBAPI.getGameDiffPatch(gamePk, lastTimecode)
+      .then(function (patchPayload) {
+        var applied = MLBAPI.applyDiffPatch(lastFeed, patchPayload);
+        if (applied.fullReplace) {
+          patchCount = 0;
+          lastTransport = 'full';
+        } else {
+          patchCount += 1;
+          lastTransport = applied.opsApplied > 0
+            ? ('diffPatch +' + applied.opsApplied + ' ops')
+            : 'diffPatch (unchanged)';
+        }
+        return applied.feed;
+      })
+      .catch(function () {
+        patchCount = 0;
+        lastTransport = 'full';
+        return MLBAPI.getGameLive(gamePk);
+      });
+  }
+
+  function loadGame(forceFull) {
     var loading = document.getElementById('loading');
     var request = (latestRequest += 1);
     // The spinner is only for the first load; background polls update the
     // page in place without flashing it every few seconds.
     if (loading && !started) loading.classList.add('show');
-    return registryReady.then(function () { return MLBAPI.getGameLive(gamePk); })
+    return registryReady.then(function () { return fetchLatestFeed(forceFull === true); })
       .then(function (feed) {
         if (request !== latestRequest) return null; // a newer poll already won
         lastFeed = feed;
-        var sig = stateSignature(feed);
+        lastTimecode = (feed && feed.metaData && feed.metaData.timeStamp) || '';
+        // Compute updated review/pending/scoring-change state BEFORE hashing the
+        // DOM signature so a newly arriving review or ruling always re-renders.
         updateReviewState(feed);
+        var sig = stateSignature(feed);
         if (sig !== lastSignature || !started) {
           lastSignature = sig;
           started = true;
@@ -148,7 +199,10 @@
         }
         var status = document.getElementById('status-line');
         if (status) {
+          var rtt = typeof MLBAPI.lastRequestRttMs === 'function' ? MLBAPI.lastRequestRttMs() : null;
           status.textContent = 'Updated ' + new Date().toLocaleTimeString() +
+            ' · ' + lastTransport +
+            (rtt !== null ? ' · ' + rtt + 'ms' : '') +
             (MLBAPI.quietRemainingMs() > 0 ? ' · API asked us to slow down' : '');
         }
         startTimer(pollDelay(feed));
@@ -331,7 +385,11 @@
             UI.esc(pitcher.fullName || '—') + '</div>' +
           '<div class="muted">' + UI.esc(pitchLine
             ? val(pitchLine.inningsPitched) + ' IP · ' + val(pitchLine.strikeOuts) + ' K · ' +
-              val(pitchLine.baseOnBalls) + ' BB'
+              val(pitchLine.baseOnBalls) + ' BB' +
+              (typeof pitchLine.numberOfPitches === 'number'
+                ? ' · ' + pitchLine.numberOfPitches + ' P' +
+                  (typeof pitchLine.strikes === 'number' ? ' (' + pitchLine.strikes + ' S)' : '')
+                : '')
             : ((matchup.pitchHand && matchup.pitchHand.description) || '')) + '</div>' +
         '</div>' +
         '<div class="atbat-side">' +
@@ -438,10 +496,17 @@
           UI.esc(r.outcome) + '</span>';
       }).join(' ');
       var pitches = (play.playEvents || []).filter(function (e) { return e.isPitch; }).length;
+      var playTime = about.endTime || about.startTime || '';
+      var playTimeTxt = playTime
+        ? (UI.formatTimeWithSeconds ? UI.formatTimeWithSeconds(playTime) : UI.formatTimestamp(playTime))
+        : '';
+      var playUtc = (playTime && UI.formatUtcIsoSeconds) ? UI.formatUtcIsoSeconds(playTime) : playTime;
       return '<div class="play-item">' +
         '<div class="play-head">' +
           '<span>' + UI.esc(UI.inningLabel(about.inning, about.halfInning)) + ' · ' +
             UI.esc(res.event || '') + (pitches ? ' · ' + pitches + ' pitch' + (pitches === 1 ? '' : 'es') : '') +
+            (playTimeTxt ? ' · <time class="muted" datetime="' + UI.esc(playUtc) + '" title="' +
+              UI.esc(playUtc) + '">' + UI.esc(playTimeTxt) + '</time>' : '') +
           '</span>' +
           '<span>' + UI.esc(val(res.awayScore) + '–' + val(res.homeScore)) + '</span>' +
         '</div>' +
@@ -527,27 +592,61 @@
   function updateReviewState(feed) {
     var reviews = Reviews.extractGameReviews(feed);
     var pending = Reviews.extractPendingRulings(feed);
-    // Observed-live tracking: first seen while in progress => Before score
-    // was observed; first seen already resolved => not observed (hide it).
+    var statusReview = (typeof Reviews.extractActiveStatusReview === 'function')
+      ? Reviews.extractActiveStatusReview(feed, reviews)
+      : null;
+    if (statusReview) reviews.push(statusReview);
+
+    // Observed-live tracking + immutable live beforeState preservation.
     reviews.concat(pending).forEach(function (r) {
       if (!r || !r.id) return;
       if (observedReviewIds[r.id] === undefined) {
         observedReviewIds[r.id] = r.inProgress === true;
       }
       r.scoreBeforeObserved = observedReviewIds[r.id] === true;
+      if (lastSnapshot && lastSnapshot.plays && typeof Reviews.attachLiveBeforeState === 'function') {
+        Reviews.attachLiveBeforeState(r, lastSnapshot.plays[String(r.atBatIndex)]);
+      }
+      if (r.beforeState && !liveBeforeStates[r.id]) {
+        liveBeforeStates[r.id] = r.beforeState;
+      } else if (liveBeforeStates[r.id]) {
+        r.beforeState = liveBeforeStates[r.id];
+      }
     });
-    // Scoring changes for this single game, diffed in memory across polls.
+    // Scoring changes for this single game, diffed across polls.
     var snap = Reviews.snapshotPlays(feed);
+    var newChanges = [];
     if (lastSnapshot) {
       var diff = Reviews.diffSnapshots(lastSnapshot, snap);
       diff.changes.forEach(function (c) {
-        if (!lastScoringChanges.some(function (x) { return x.id === c.id; })) {
+        newChanges.push(c);
+        var idx = lastScoringChanges.findIndex(function (x) { return x.id === c.id; });
+        if (idx === -1) {
           lastScoringChanges.push(c);
+        } else {
+          // Preserve initial `from` wording on multi-step reclassifications.
+          lastScoringChanges[idx] = Object.assign({}, c, { from: lastScoringChanges[idx].from || c.from });
         }
       });
     }
     lastSnapshot = snap;
     lastReviews = reviews.concat(pending, lastScoringChanges);
+
+    // Mirror official-scorer pending & scoring changes to the isolated persistent
+    // ScoringLog (fail-open so a storage issue never affects the game view).
+    try {
+      if (typeof ScoringLog !== 'undefined' && ScoringLog && typeof ScoringLog.recordBatch === 'function') {
+        var scoringRows = pending.concat(newChanges);
+        if (scoringRows.length) {
+          var dt = (feed && feed.gameData && feed.gameData.datetime) || {};
+          var gameDate = dt.officialDate || String(dt.dateTime || (feed.gameData && feed.gameData.gameDate) || '').slice(0, 10) || UI.todayStr();
+          ScoringLog.recordBatch(gameDate, scoringRows);
+        }
+      }
+    } catch (err) {
+      console.warn('Game: scoring log mirror failed', err);
+    }
+
     var badge = document.getElementById('reviews-tab-count');
     if (badge) {
       badge.textContent = String(lastReviews.length);
@@ -569,6 +668,14 @@
 
   function scoreTracker(entry) {
     if (entry.category === 'scoring_change') {
+      var fromDesc = (entry.from && entry.from.description) || (entry.beforeState && entry.beforeState.description) || '';
+      var toDesc = (entry.to && entry.to.description) || entry.description || '';
+      var wording = (fromDesc && fromDesc !== toDesc)
+        ? '<div class="state-diff-grid">' +
+            '<div class="state-diff-box"><div class="stat-lbl">Official wording before</div><div class="small">' + UI.esc(fromDesc) + '</div></div>' +
+            '<div class="state-diff-box"><div class="stat-lbl">Official wording after</div><div class="small">' + UI.esc(toDesc) + '</div></div>' +
+          '</div>'
+        : '';
       return '<div class="tracker">' +
         '<div class="tracker-row"><span class="stat-lbl">Initial call</span><span>' +
           UI.esc(entry.from && entry.from.event) + '</span></div>' +
@@ -577,7 +684,7 @@
         '<div class="tracker-row"><span class="stat-lbl">Score after play</span><span>' +
           UI.esc(((entry.scoreActual && entry.scoreActual.away !== null ? entry.scoreActual.away : '—') + '–' +
             (entry.scoreActual && entry.scoreActual.home !== null ? entry.scoreActual.home : '—'))) + '</span></div>' +
-        '</div>';
+        '</div>' + wording;
     }
     var before = entry.scoreBefore || {};
     var actual = entry.scoreActual || {};

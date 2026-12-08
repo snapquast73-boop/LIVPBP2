@@ -391,7 +391,11 @@
 
     var season = opts.season || (feed && feed.gameData && feed.gameData.game &&
       Number(feed.gameData.game.season)) || new Date().getFullYear();
-    var dateStr = opts.date || (feed && feed.gameData && feed.gameData.gameDate) || '';
+    // Live v1.1 feed/live puts dates under `gameData.datetime` (not `gameData.gameDate`);
+    // fall back to `gameData.gameDate` only for older synthetic fixtures.
+    var dt = (feed && feed.gameData && feed.gameData.datetime) || {};
+    var dateStr = opts.date || dt.officialDate || dt.dateTime ||
+      (feed && feed.gameData && feed.gameData.gameDate) || '';
 
     var batterHand = (matchup.batSide && matchup.batSide.code) ||
       sideCode(feed, batter.id).bat || 'R';
@@ -515,7 +519,9 @@
     var status = (feed && feed.gameData && feed.gameData.status) || {};
     if (status.abstractGameState === 'Final') return 0;
     var inning = Number(ls.currentInning || ls.scheduledInnings || 1);
-    var scheduled = Number((feed.gameData && feed.gameData.game && feed.gameData.game.scheduledInnings) || 9);
+    // Live v1.1 feed/live stores `scheduledInnings` on `liveData.linescore`, not `gameData.game`.
+    var scheduled = Number(ls.scheduledInnings ||
+      (feed && feed.gameData && feed.gameData.game && feed.gameData.game.scheduledInnings) || 9);
     var inningsLeft = Math.max(0, scheduled - inning + 1);
     // ~4.5 plate appearances per team per inning is far too high; one batter sees
     // roughly 0.45 PA per remaining half-inning.

@@ -231,4 +231,118 @@ check('the Replay Feed requests used reviewDetails leaves but omits unverified a
     'unverified attribution must be omitted from the Replay Feed projection');
 });
 
+check('extractPendingRulings reads play.result.eventType and prefers event-level timestamps', () => {
+  const resultPending = {
+    gameData: {
+      game: { pk: 823088 },
+      datetime: { dateTime: '2026-09-10T20:10:00Z', officialDate: '2026-09-10' },
+      teams: { away: { abbreviation: 'TEX' }, home: { abbreviation: 'SEA' } },
+    },
+    liveData: {
+      plays: {
+        allPlays: [{
+          about: { atBatIndex: 12, inning: 4, halfInning: 'top', endTime: '2026-09-10T21:05:30Z' },
+          result: { eventType: 'os_ruling_pending_primary', description: 'Sharp grounder, ruling pending', awayScore: 1, homeScore: 0 },
+          matchup: { batter: { id: 1, fullName: 'Hitter A' }, pitcher: { id: 2, fullName: 'Pitcher B' } },
+          playEvents: [],
+        }, {
+          about: { atBatIndex: 13, inning: 4, halfInning: 'top', endTime: '2026-09-10T21:09:50Z' },
+          result: { description: 'Prior play pending', awayScore: 1, homeScore: 0 },
+          matchup: { batter: { id: 3, fullName: 'Hitter C' }, pitcher: { id: 2, fullName: 'Pitcher B' } },
+          playEvents: [{
+            endTime: '2026-09-10T21:09:12.400Z',
+            details: { eventType: 'os_ruling_pending_prior', description: 'Official Scorer Ruling Pending' },
+          }],
+        }],
+      },
+    },
+  };
+  const rows = Reviews.extractPendingRulings(resultPending);
+  assert.equal(rows.length, 2);
+  assert.equal(rows[0].eventType, 'os_ruling_pending_primary');
+  assert.equal(rows[0].eventTimestamp, '2026-09-10T21:05:30Z');
+  assert.equal(rows[1].eventTimestamp, '2026-09-10T21:09:12.400Z');
+});
+
+check('diffSnapshots ignores normal in-progress PA completion and flags pending->resolved with before/after wording', () => {
+  const liveBefore = {
+    metaData: { timeStamp: '20260910_210500' },
+    gameData: {
+      game: { pk: 823088 },
+      datetime: { dateTime: '2026-09-10T20:10:00Z' },
+      teams: { away: { abbreviation: 'TEX' }, home: { abbreviation: 'SEA' } },
+    },
+    liveData: {
+      plays: {
+        allPlays: [{
+          about: { atBatIndex: 20, inning: 5, halfInning: 'bottom', isComplete: false, startTime: '2026-09-10T21:04:00Z' },
+          result: { eventType: '', event: '', description: '' },
+          count: { balls: 1, strikes: 1, outs: 1 },
+          matchup: { batter: { id: 1, fullName: 'Active Batter' }, pitcher: { id: 2, fullName: 'Pitcher' } },
+          playEvents: [],
+        }, {
+          about: { atBatIndex: 19, inning: 5, halfInning: 'bottom', isComplete: true, endTime: '2026-09-10T21:03:15Z' },
+          result: { eventType: 'os_ruling_pending_primary', event: 'Official Scorer Ruling Pending', description: 'Reaches on sharp grounder; ruling pending.', awayScore: 1, homeScore: 2 },
+          count: { balls: 2, strikes: 1, outs: 1 },
+          matchup: { batter: { id: 3, fullName: 'Pending Batter' }, pitcher: { id: 2, fullName: 'Pitcher' } },
+          playEvents: [],
+        }],
+      },
+    },
+  };
+  const liveAfter = JSON.parse(JSON.stringify(liveBefore));
+  liveAfter.metaData.timeStamp = '20260910_210530';
+  liveAfter.liveData.plays.allPlays[0].about.isComplete = true;
+  liveAfter.liveData.plays.allPlays[0].result = { eventType: 'single', event: 'Single', description: 'Active Batter singles.' };
+  liveAfter.liveData.plays.allPlays[1].result = { eventType: 'field_error', event: 'Field Error', description: 'Pending Batter reaches on fielding error by shortstop.', awayScore: 1, homeScore: 2 };
+
+  const diff = Reviews.diffSnapshots(Reviews.snapshotPlays(liveBefore), Reviews.snapshotPlays(liveAfter));
+  assert.equal(diff.changes.length, 1, 'ordinary PA completion must NOT emit a false scoring change');
+  assert.equal(diff.changes[0].atBatIndex, 19);
+  assert.equal(diff.changes[0].wasPendingRuling, true);
+  assert.equal(diff.changes[0].from.description, 'Reaches on sharp grounder; ruling pending.');
+  assert.equal(diff.changes[0].to.description, 'Pending Batter reaches on fielding error by shortstop.');
+  assert.equal(diff.changes[0].eventTimestamp, '2026-09-10T21:03:15Z');
+});
+
+check('diffCounters emits deterministic ids and OUT_EVENTS uses verified eventTypes codes', () => {
+  const a = { available: true, mgr: { away: { used: 2, remaining: 0 }, home: { used: 0, remaining: 1 } }, abs: {} };
+  const b = { available: true, mgr: { away: { used: 1, remaining: 1 }, home: { used: 0, remaining: 1 } }, abs: {} };
+  const out = Reviews.diffCounters(a, b, { gamePk: 823088, awayAbbr: 'TEX', homeAbbr: 'SEA', feedTimestamp: '2026-09-10T22:40:35Z' });
+  assert.equal(out.length, 1);
+  assert.ok(typeof out[0].id === 'string' && out[0].id.includes('823088'), 'counter irregularity needs a stable id');
+  assert.equal(Reviews.OUT_EVENTS.force_out, true);
+  assert.equal(Reviews.OUT_EVENTS.grounded_into_double_play, true);
+  assert.equal(Reviews.OUT_EVENTS.forceout, undefined);
+});
+
+check('extractActiveStatusReview surfaces status-only live reviews until reviewDetails arrives', () => {
+  const statusOnly = {
+    metaData: { timeStamp: '20260910_224020' },
+    gameData: {
+      game: { pk: 823088 },
+      status: { statusCode: 'MC', detailedState: 'Manager Challenge: Force Play', reason: 'Force Play' },
+      teams: { away: { abbreviation: 'TEX' }, home: { abbreviation: 'SEA' } },
+    },
+    liveData: {
+      linescore: { currentInning: 9, inningHalf: 'Top', outs: 2, teams: { away: { runs: 3 }, home: { runs: 4 } } },
+      plays: {
+        currentPlay: {
+          about: { atBatIndex: 66, inning: 9, halfInning: 'top', startTime: '2026-09-10T22:39:00Z' },
+          result: { description: 'Jake Burger grounds into force out.' },
+          count: { balls: 2, strikes: 2, outs: 2 },
+          matchup: { batter: { id: 669394, fullName: 'Jake Burger' }, pitcher: { id: 662253, fullName: 'Andrés Muñoz' } },
+        },
+      },
+    },
+  };
+  const early = Reviews.extractActiveStatusReview(statusOnly, []);
+  assert.ok(early);
+  assert.equal(early.inProgress, true);
+  assert.equal(early.reviewScope, 'status');
+  assert.equal(early.scoreActual.away, 3);
+  assert.equal(Reviews.extractActiveStatusReview(statusOnly, [{ inProgress: true }]), null,
+    'must yield once reviewDetails already has an inProgress row');
+});
+
 console.log('\nreview-test: ' + passed + ' checks passed');

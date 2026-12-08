@@ -157,4 +157,60 @@ check('feed UI has no raw payload bloat and hides unobserved Before scores', () 
   assert.ok(src.includes('1.25 + i * 0.25'), 'chime must be the ~3s raindrop (bloom at 1.25s)');
 });
 
+check('ScoringLog.clearDate + recordBatch keeps dismissed entries cleared on later polls', () => {
+  const row = scoringRow('823088:12:score', '2026-09-10T21:05:30Z', 'scoring_change', { gamePk: 823088 });
+  ScoringLog.recordBatch('2026-09-10', [row]);
+  assert.equal(ScoringLog.loadDate('2026-09-10').entries.length, 1);
+  ScoringLog.clearDate('2026-09-10');
+  assert.equal(ScoringLog.loadDate('2026-09-10').entries.length, 0);
+  const afterPoll = ScoringLog.recordBatch('2026-09-10', [row]);
+  assert.equal(afterPoll.entries.length, 0, 'cleared row must not boomerang back on the next poll');
+});
+
+check('ScoringLog.toCsv escapes RFC 4180 quotes/commas and embeds per-row official feed URL', () => {
+  const csv = ScoringLog.toCsv([scoringRow('823088:19:score', '2026-09-10T21:03:15Z', 'scoring_change', {
+    gamePk: 823088,
+    awayAbbr: 'TEX',
+    homeAbbr: 'SEA',
+    inning: 5,
+    halfInning: 'bottom',
+    atBatIndex: 19,
+    from: { event: 'Double', description: 'Line drive, "sharp" off glove' },
+    to: { event: 'Field Error', description: 'Error charged to LF' },
+    scoreActual: { away: 1, home: 2 },
+    feedTimecode: '20260910_210530',
+  })]);
+  assert.match(csv, /^eventTimestamp,.*officialSourceUrl\r\n/);
+  assert.ok(csv.includes('"Line drive, ""sharp"" off glove"'));
+  assert.ok(csv.includes('https://statsapi.mlb.com/api/v1.1/game/823088/feed/live?timecode=20260910_210530'));
+});
+
+check('ScoringLog.importJson round-trips valid exports, re-admits cleared IDs, and rejects bad JSON', () => {
+  const payload = JSON.stringify({
+    v: 1,
+    date: '2026-09-10',
+    entries: [scoringRow('823088:12:score', '2026-09-10T21:05:30Z', 'scoring_change', { gamePk: 823088 })],
+  });
+  const res = ScoringLog.importJson(payload, '2026-09-10');
+  assert.equal(res.imported, 1);
+  assert.equal(res.log.entries.length, 1, 'explicit import re-admits a previously cleared entry');
+  assert.throws(() => ScoringLog.importJson('{"bad":true}', '2026-09-10'));
+});
+
+check('ScoringLog.mergeRow anchors initial `from` across multi-step scoring reclassifications', () => {
+  const step1 = scoringRow('823088:5:score', '2026-09-10T20:30:00Z', 'scoring_change', {
+    from: { event: 'Double', eventType: 'double', description: 'Hit as double' },
+    to: { event: 'Field Error', eventType: 'field_error', description: 'Changed to error' },
+  });
+  const step2 = scoringRow('823088:5:score', '2026-09-10T20:31:00Z', 'scoring_change', {
+    from: { event: 'Field Error', eventType: 'field_error', description: 'Changed to error' },
+    to: { event: 'Single', eventType: 'single', description: 'Changed to single + error' },
+  });
+  const merged = ScoringLog.mergeRow(step1, step2);
+  assert.equal(merged.from.eventType, 'double', 'original initial call preserved');
+  assert.equal(merged.to.eventType, 'single', 'latest official ruling wins');
+  assert.equal(merged.eventTimestamp, '2026-09-10T20:30:00Z', 'earliest timestamp anchored');
+  assert.ok(Array.isArray(merged.history) && merged.history.length === 3);
+});
+
 console.log('\nscoring-log-test: ' + passed + ' checks passed');

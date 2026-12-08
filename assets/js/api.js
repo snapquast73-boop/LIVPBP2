@@ -23,9 +23,14 @@
   // a retry storm from this page.
   var quietUntil = 0;
   var memo = new Map();
+  var lastRttMs = null;
 
   function now() {
     return Date.now();
+  }
+
+  function lastRequestRttMs() {
+    return lastRttMs;
   }
 
   function sleep(ms) {
@@ -64,6 +69,7 @@
       var controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
       var timer = controller ? setTimeout(function () { controller.abort(); }, timeout) : null;
       try {
+        var reqStart = now();
         var res = await fetch(url, {
           mode: 'cors',
           cache: 'no-store',
@@ -84,6 +90,7 @@
         }
 
         var value = await res.json();
+        lastRttMs = Math.max(0, now() - reqStart);
         if (cacheKey) memo.set(cacheKey, { at: now(), value: value });
         return value;
       } catch (err) {
@@ -128,6 +135,229 @@
     return request(BASE_V11 + '/game/' + encodeURIComponent(gamePk) + '/feed/live' + qs, opts);
   }
 
+  /**
+   * Incremental RFC 6902 JSON Patch stream for a game feed from `startTimecode`
+   * ("YYYYMMDD_HHMMSS" UTC, taken from `feed.metaData.timeStamp`).
+   * Verified live on 2026-12-07 against games 824027 and 823088.
+   */
+  function getGameDiffPatch(gamePk, startTimecode, options) {
+    var opts = options || {};
+    var params = ['startTimecode=' + encodeURIComponent(startTimecode)];
+    if (opts.endTimecode) params.push('endTimecode=' + encodeURIComponent(opts.endTimecode));
+    var reqOpts = Object.assign({ retries: 0, timeout: 10000 }, opts);
+    return request(BASE_V11 + '/game/' + encodeURIComponent(gamePk) +
+      '/feed/live/diffPatch?' + params.join('&'), reqOpts);
+  }
+
+  /** Official list of historical UTC timecodes ("YYYYMMDD_HHMMSS") for a game. */
+  function getGameTimestamps(gamePk, options) {
+    return request(BASE_V11 + '/game/' + encodeURIComponent(gamePk) +
+      '/feed/live/timestamps', options || {});
+  }
+
+  /** Historical snapshot of a game feed at an exact official UTC timecode. */
+  function getGameLiveAtTimecode(gamePk, timecode, options) {
+    var opts = options || {};
+    var params = ['timecode=' + encodeURIComponent(timecode)];
+    if (opts.fields) params.push('fields=' + encodeURIComponent(opts.fields));
+    return request(BASE_V11 + '/game/' + encodeURIComponent(gamePk) +
+      '/feed/live?' + params.join('&'), opts);
+  }
+
+  /* --------------------------------------------------- RFC 6902 diffPatch */
+
+  function cloneJson(val) {
+    return val === undefined ? undefined : JSON.parse(JSON.stringify(val));
+  }
+
+  function decodePointer(pointer) {
+    if (pointer === '') return [];
+    if (typeof pointer !== 'string' || pointer.charAt(0) !== '/') {
+      throw new Error('Invalid JSON Pointer: ' + pointer);
+    }
+    return pointer.slice(1).split('/').map(function (seg) {
+      var decoded = seg.replace(/~1/g, '/').replace(/~0/g, '~');
+      if (decoded === '__proto__' || decoded === 'constructor' || decoded === 'prototype') {
+        throw new Error('Unsafe JSON Pointer segment: ' + decoded);
+      }
+      return decoded;
+    });
+  }
+
+  function parseArrayIndex(token, length, allowEnd) {
+    if (allowEnd && token === '-') return length;
+    if (!/^(0|[1-9]\d*)$/.test(token)) {
+      throw new Error('Invalid array index: ' + token);
+    }
+    var idx = Number(token);
+    var limit = allowEnd ? length : length - 1;
+    if (idx < 0 || idx > limit) {
+      throw new Error('Array index out of bounds: ' + idx);
+    }
+    return idx;
+  }
+
+  function getByPointer(doc, pointer) {
+    var parts = decodePointer(pointer);
+    var cur = doc;
+    for (var i = 0; i < parts.length; i += 1) {
+      if (cur === null || typeof cur !== 'object') {
+        throw new Error('Pointer target missing at ' + pointer);
+      }
+      var seg = parts[i];
+      if (Array.isArray(cur)) {
+        cur = cur[parseArrayIndex(seg, cur.length, false)];
+      } else {
+        if (!Object.prototype.hasOwnProperty.call(cur, seg)) {
+          throw new Error('Object key missing at ' + pointer);
+        }
+        cur = cur[seg];
+      }
+    }
+    return cur;
+  }
+
+  function resolveParent(doc, pointer) {
+    var parts = decodePointer(pointer);
+    if (!parts.length) return { parent: null, key: '' };
+    var cur = doc;
+    for (var i = 0; i < parts.length - 1; i += 1) {
+      var seg = parts[i];
+      if (cur === null || typeof cur !== 'object') {
+        throw new Error('Parent path missing at ' + pointer);
+      }
+      if (Array.isArray(cur)) {
+        cur = cur[parseArrayIndex(seg, cur.length, false)];
+      } else {
+        if (!Object.prototype.hasOwnProperty.call(cur, seg)) {
+          throw new Error('Parent key missing at ' + pointer);
+        }
+        cur = cur[seg];
+      }
+    }
+    return { parent: cur, key: parts[parts.length - 1] };
+  }
+
+  function deepEqual(a, b) {
+    if (a === b) return true;
+    if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') return false;
+    var aArr = Array.isArray(a);
+    if (aArr !== Array.isArray(b)) return false;
+    if (aArr) {
+      if (a.length !== b.length) return false;
+      for (var i = 0; i < a.length; i += 1) {
+        if (!deepEqual(a[i], b[i])) return false;
+      }
+      return true;
+    }
+    var aKeys = Object.keys(a);
+    var bKeys = Object.keys(b);
+    if (aKeys.length !== bKeys.length) return false;
+    for (var k = 0; k < aKeys.length; k += 1) {
+      var key = aKeys[k];
+      if (!Object.prototype.hasOwnProperty.call(b, key) || !deepEqual(a[key], b[key])) return false;
+    }
+    return true;
+  }
+
+  function applyOneOp(doc, op) {
+    if (!op || typeof op !== 'object') throw new Error('Malformed patch op');
+    var kind = op.op;
+    var path = op.path;
+    if (kind === 'add') {
+      if (path === '') return cloneJson(op.value);
+      var targetAdd = resolveParent(doc, path);
+      if (Array.isArray(targetAdd.parent)) {
+        var addIdx = parseArrayIndex(targetAdd.key, targetAdd.parent.length, true);
+        targetAdd.parent.splice(addIdx, 0, cloneJson(op.value));
+      } else if (targetAdd.parent && typeof targetAdd.parent === 'object') {
+        targetAdd.parent[targetAdd.key] = cloneJson(op.value);
+      } else {
+        throw new Error('Cannot add to non-container at ' + path);
+      }
+      return doc;
+    }
+    if (kind === 'replace') {
+      if (path === '') return cloneJson(op.value);
+      var targetRep = resolveParent(doc, path);
+      if (Array.isArray(targetRep.parent)) {
+        var repIdx = parseArrayIndex(targetRep.key, targetRep.parent.length, false);
+        targetRep.parent[repIdx] = cloneJson(op.value);
+      } else if (targetRep.parent && typeof targetRep.parent === 'object') {
+        // StatsAPI occasionally emits `replace` for a key not yet materialized;
+        // accept setting it on an existing object container so live patches stay clean.
+        targetRep.parent[targetRep.key] = cloneJson(op.value);
+      } else {
+        throw new Error('Cannot replace on non-container at ' + path);
+      }
+      return doc;
+    }
+    if (kind === 'remove') {
+      var targetRem = resolveParent(doc, path);
+      if (Array.isArray(targetRem.parent)) {
+        var remIdx = parseArrayIndex(targetRem.key, targetRem.parent.length, false);
+        targetRem.parent.splice(remIdx, 1);
+      } else if (targetRem.parent && typeof targetRem.parent === 'object') {
+        delete targetRem.parent[targetRem.key];
+      } else {
+        throw new Error('Cannot remove from non-container at ' + path);
+      }
+      return doc;
+    }
+    if (kind === 'copy') {
+      var copied = cloneJson(getByPointer(doc, op.from));
+      return applyOneOp(doc, { op: 'add', path: path, value: copied });
+    }
+    if (kind === 'move') {
+      var moved = cloneJson(getByPointer(doc, op.from));
+      var afterRemove = applyOneOp(doc, { op: 'remove', path: op.from });
+      return applyOneOp(afterRemove, { op: 'add', path: path, value: moved });
+    }
+    if (kind === 'test') {
+      var actual = getByPointer(doc, path);
+      if (!deepEqual(actual, op.value)) {
+        throw new Error('Patch test failed at ' + path);
+      }
+      return doc;
+    }
+    throw new Error('Unsupported patch op: ' + kind);
+  }
+
+  /**
+   * Atomically apply a StatsAPI `/feed/live/diffPatch` response to `baseFeed`.
+   * Returns `{ feed, opsApplied, fullReplace }`. Never mutates `baseFeed`.
+   * Throws on malformed or unapplicable patch so callers can fall back to full `getGameLive`.
+   */
+  function applyDiffPatch(baseFeed, patchPayload) {
+    // StatsAPI returns a full feed object when `startTimecode` is not patchable.
+    if (patchPayload && !Array.isArray(patchPayload) && typeof patchPayload === 'object' &&
+        patchPayload.gameData && patchPayload.liveData) {
+      return { feed: cloneJson(patchPayload), opsApplied: 0, fullReplace: true };
+    }
+    if (!Array.isArray(patchPayload)) {
+      throw new Error('Unexpected diffPatch payload shape');
+    }
+    var ops = [];
+    for (var i = 0; i < patchPayload.length; i += 1) {
+      var item = patchPayload[i];
+      if (item && Array.isArray(item.diff)) {
+        for (var j = 0; j < item.diff.length; j += 1) ops.push(item.diff[j]);
+      } else if (item && typeof item.op === 'string') {
+        ops.push(item);
+      } else if (item && item.gameData && item.liveData) {
+        return { feed: cloneJson(item), opsApplied: 0, fullReplace: true };
+      }
+    }
+    if (!ops.length) {
+      return { feed: baseFeed, opsApplied: 0, fullReplace: false };
+    }
+    var doc = cloneJson(baseFeed);
+    for (var k = 0; k < ops.length; k += 1) {
+      doc = applyOneOp(doc, ops[k]);
+    }
+    return { feed: doc, opsApplied: ops.length, fullReplace: false };
+  }
+
   function getPlayByPlay(gamePk, options) {
     var opts = options || {};
     var qs = opts.fields ? '?fields=' + encodeURIComponent(opts.fields) : '';
@@ -169,8 +399,11 @@
     if (sitCodes) params.push('sitCodes=' + encodeURIComponent(sitCodes));
     params.push('fields=' + encodeURIComponent(
       'stats,type,displayName,group,splits,season,stat,split,code,description,' +
+      // `team,id` is required so multi-team players (e.g. 622608 Antonio Senzatela,
+      // verified live 2026-12-07) preserve club vs MLB-total rows in season & statSplits.
+      'team,id,' +
       'avg,atBats,hits,homeRuns,rbi,baseOnBalls,strikeOuts,plateAppearances,obp,slg,ops,' +
-      'gamesPlayed,date,isHome,hitsPerNine,avg,inningsPitched,era,game'
+      'gamesPlayed,date,isHome,hitsPerNine,inningsPitched,era,game,gamePk'
     ));
     var url = BASE_V1 + '/people/' + encodeURIComponent(playerId) + '/stats?' + params.join('&');
     return request(url, {
@@ -206,6 +439,10 @@
     getSchedule: getSchedule,
     getScheduleStatus: getScheduleStatus,
     getGameLive: getGameLive,
+    getGameDiffPatch: getGameDiffPatch,
+    getGameTimestamps: getGameTimestamps,
+    getGameLiveAtTimecode: getGameLiveAtTimecode,
+    applyDiffPatch: applyDiffPatch,
     getPlayByPlay: getPlayByPlay,
     getBoxscore: getBoxscore,
     getLinescore: getLinescore,
@@ -215,5 +452,6 @@
     getVsPlayer: getVsPlayer,
     seasonOf: seasonOf,
     quietRemainingMs: quietRemainingMs,
+    lastRequestRttMs: lastRequestRttMs,
   };
 })(window);

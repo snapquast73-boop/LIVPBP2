@@ -259,6 +259,60 @@ try {
     assert.match(buf, /event: connected/);
     assert.match(buf, /event: feed-log/);
   });
+
+  await check('isolated /api/scoring-log GET/POST/dates/SSE & /scoring alias never disturb /api/feed-log', async () => {
+    const SCORING_DATE = '2099-12-07';
+    const scoringFile = path.join(DATA_DIR, 'scoring-log-' + SCORING_DATE + '.json');
+    try { fs.unlinkSync(scoringFile); } catch (_) { /* ignore */ }
+    const pageRes = await fetch(BASE + '/scoring');
+    assert.equal(pageRes.status, 200, '/scoring clean route must serve scoring.html');
+
+    const postRes = await fetch(BASE + '/api/scoring-log', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        v: 1,
+        date: SCORING_DATE,
+        entries: [
+          { id: '823088:19:score', gamePk: 823088, category: 'scoring_change', eventTimestamp: '2099-12-07T01:00:00Z' },
+          { id: '823088:66:play:MC', gamePk: 823088, category: 'challenge', eventTimestamp: '2099-12-07T01:05:00Z' },
+        ],
+      }),
+    });
+    assert.equal(postRes.status, 200);
+    const saved = await postRes.json();
+    assert.equal(saved.entriesCount, 1, 'non-scoring challenge rows must be rejected from scoring log');
+
+    const datesRes = await (await fetch(BASE + '/api/scoring-log/dates')).json();
+    assert.ok(datesRes.dates.includes(SCORING_DATE));
+
+    const feedCheck = await (await fetch(BASE + '/api/feed-log?date=' + SCORING_DATE)).json();
+    assert.equal((feedCheck.entries || []).length, 0, 'scoring-log writes must NEVER enter feed-log');
+
+    const controller = new AbortController();
+    const sseRes = await fetch(BASE + '/api/scoring-log/stream?date=' + SCORING_DATE, { signal: controller.signal });
+    assert.equal(sseRes.status, 200);
+    const reader = sseRes.body.getReader();
+    let buf = '';
+    while (!buf.includes('event: scoring-log')) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += Buffer.from(value).toString('utf8');
+    }
+    controller.abort();
+    assert.match(buf, /event: connected/);
+    assert.match(buf, /event: scoring-log/);
+    try { fs.unlinkSync(scoringFile); } catch (_) { /* ignore */ }
+    try {
+      const sIdxPath = path.join(DATA_DIR, 'scoring-log-index.json');
+      if (fs.existsSync(sIdxPath)) {
+        const sIdx = JSON.parse(fs.readFileSync(sIdxPath, 'utf8'));
+        delete sIdx[SCORING_DATE];
+        if (Object.keys(sIdx).length === 0) fs.unlinkSync(sIdxPath);
+        else fs.writeFileSync(sIdxPath, JSON.stringify(sIdx, null, 2), 'utf8');
+      }
+    } catch (_) { /* ignore */ }
+  });
 } finally {
   cleanupLog();
   try {

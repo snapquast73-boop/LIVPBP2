@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Official Scoring Log — MLB Live PBP</title>
+  <meta name="description" content="Isolated, persistent Official Scoring Log for MLB official-scorer pending rulings and official scoring changes — survives page refreshes and stays separate from the live alert system.">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ccircle cx='50' cy='50' r='46' fill='%23fff' stroke='%23e03131' stroke-width='6'/%3E%3Cpath d='M50 4 A46 46 0 0 1 96 50 M50 96 A46 46 0 0 1 4 50 M4 50 A46 46 0 0 1 50 4 M96 50 A46 46 0 0 1 50 96' stroke='%23e03131' stroke-width='2.5' fill='none'/%3E%3C/svg%3E">
+  <link rel="preconnect" href="https://statsapi.mlb.com" crossorigin>
+  <link rel="dns-prefetch" href="https://statsapi.mlb.com">
+  <link rel="stylesheet" href="assets/css/style.css">
+</head>
+<body class="page-scoring">
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-ball">⚾</span>
+      <span>MLB Live PBP</span>
+      <span class="brand-sub">official scoring log</span>
+    </div>
+    <nav class="site-nav" aria-label="Primary pages">
+      <a class="btn btn-ghost" href="index.html">Scoreboard</a>
+      <a class="btn btn-feed" href="reviews.html" title="Live replay review feed for every game">🚨 Replay Feed</a>
+      <a class="btn btn-nav-active" href="scoring.html" aria-current="page" title="Dedicated persistent Official Scoring Log">📋 Scoring Log</a>
+      <a class="btn btn-ghost" href="flagged.html" title="Irregularities and unverified items with official source links">⚑ Flagged</a>
+    </nav>
+    <div class="date-nav">
+      <button class="btn btn-ghost" onclick="ScoringPage.prevDay()" title="Previous day">←</button>
+      <input type="date" id="date-picker" onchange="ScoringPage.pickDate()" aria-label="Log date">
+      <button class="btn btn-ghost" onclick="ScoringPage.nextDay()" title="Next day">→</button>
+      <button class="btn" onclick="ScoringPage.today()">Today</button>
+    </div>
+    <div id="date-label" class="date-label"></div>
+    <div class="feed-controls">
+      <button id="monitor-toggle-btn" class="btn btn-ghost" aria-pressed="false" title="Independently poll the MLB StatsAPI for pending rulings and scoring changes on this page (does not touch the Replay Feed alert log)">⏸ Live Monitor Off</button>
+      <button id="scan-now-btn" class="btn">Scan Now</button>
+    </div>
+  </header>
+
+  <main class="reviews-main">
+    <section class="panel">
+      <div class="panel-title">📋 Official Scoring — Pending Rulings &amp; Scoring Changes</div>
+      <p class="muted small">
+        Dedicated, <strong>isolated</strong> persistent archive for unscored/pending at-bats
+        (<code>os_ruling_pending_primary</code>, <code>os_ruling_pending_prior</code>) and official
+        scoring changes observed across live polls (including exact official wording before &amp; after).
+        Stored separately under <code>livpbp_scoring_log_&lt;date&gt;</code> (up to 30 dates &times; 500 rows,
+        plus optional <code>/api/scoring-log</code> when <code>server.mjs</code> is running) so edits,
+        imports, or clears here <strong>never</strong> touch or disrupt the
+        <a href="reviews.html">Replay Feed</a> alert system. Sorted deterministically by official event
+        time (to the second), most recent first. Every row links its official MLB source feed.
+      </p>
+    </section>
+
+    <section id="scoring-stats" class="reviews-summary-bar" aria-label="Scoring log summary"></section>
+
+    <div class="scoring-toolbar">
+      <nav id="scoring-tabs" class="tabs" aria-label="Filter scoring log entries"></nav>
+      <div class="scoring-log-controls">
+        <label class="small muted" for="saved-dates-select">Saved dates:</label>
+        <select id="saved-dates-select" class="btn btn-ghost" aria-label="Jump to a saved scoring log date">
+          <option value="">No saved dates yet</option>
+        </select>
+        <button id="export-json-btn" class="btn btn-ghost" title="Download this date's log as JSON">⬇ JSON</button>
+        <button id="export-csv-btn" class="btn btn-ghost" title="Download this date's log as CSV">⬇ CSV</button>
+        <label class="btn btn-ghost" title="Import a previously exported JSON scoring log">
+          ⬆ Import JSON
+          <input type="file" id="import-json-input" accept="application/json,.json" style="display:none">
+        </label>
+        <button id="clear-date-btn" class="btn btn-ghost" title="Clear this date's rows (does not affect Replay Feed alerts)">Clear date</button>
+      </div>
+    </div>
+
+    <div id="scoring-feedback" class="muted small" aria-live="polite"></div>
+
+    <section class="panel scroll-x" aria-label="Official Scoring entries table">
+      <table class="boxscore-table scoring-table">
+        <thead>
+          <tr>
+            <th>Event time</th>
+            <th>Game</th>
+            <th>Inning · State</th>
+            <th>Batter vs Pitcher</th>
+            <th>Type</th>
+            <th>Before (call &amp; official wording)</th>
+            <th>After (call &amp; official wording)</th>
+            <th>Score</th>
+            <th>Official source</th>
+          </tr>
+        </thead>
+        <tbody id="scoring-table-body">
+          <tr><td colspan="9" class="muted">No official-scorer pending rulings or scoring changes logged for this date yet.</td></tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section class="panel" aria-label="Real-time MLB API capture options">
+      <div class="panel-title">Official MLB API Real-Time Capture &amp; Persistence Guide</div>
+      <p class="muted small">
+        Verified options for capturing official-scorer pending rulings and post-play scoring changes
+        with zero hallucinated values. Each row links directly to the official source.
+      </p>
+      <div class="scroll-x">
+        <table class="boxscore-table scoring-table">
+          <thead>
+            <tr>
+              <th>Mechanism</th>
+              <th>Status</th>
+              <th>What it provides &amp; trade-offs</th>
+              <th>Official source</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><code>os_ruling_pending_primary</code> &amp; <code>os_ruling_pending_prior</code></td>
+              <td><span class="chip chip-up">Implemented</span></td>
+              <td>Official <code>eventTypes</code> markers for unscored plate appearances (<code>plateAppearance: true</code>) and baserunning events (<code>baseRunningEvent: true</code>). Checked on both <code>playEvents[].details.eventType</code> and <code>play.result.eventType</code>.</td>
+              <td><a href="https://statsapi.mlb.com/api/v1/eventTypes?fields=eventTypes,code,description,plateAppearance,baseRunningEvent" target="_blank" rel="noopener">statsapi.mlb.com eventTypes</a></td>
+            </tr>
+            <tr>
+              <td>Consecutive play-snapshot diffing (<code>feed/live</code>)</td>
+              <td><span class="chip chip-up">Implemented</span></td>
+              <td>StatsAPI emits no explicit “scoring change” flag in play JSON; comparing completed play snapshots across polls detects hit/error/FC/out reclassifications and preserves exact Before &amp; After official wording.</td>
+              <td><a href="https://statsapi.mlb.com/api/v1.1/game/824027/feed/live?fields=liveData,plays,allPlays,about,atBatIndex,isComplete,startTime,endTime,result,event,eventType,description,isOut" target="_blank" rel="noopener">statsapi.mlb.com feed/live</a></td>
+            </tr>
+            <tr>
+              <td>Incremental RFC 6902 delta feed (<code>/feed/live/diffPatch</code>)</td>
+              <td><span class="chip chip-up">Implemented</span></td>
+              <td>Accepts <code>startTimecode</code> (from <code>metaData.timeStamp</code>) and returns small JSON Patch arrays instead of re-downloading the full feed (~500 KB). Used live on the <a href="game.html?gamePk=824027">Game page</a> with automatic fallback to full snapshots.</td>
+              <td><a href="https://statsapi.mlb.com/api/v1.1/game/824027/feed/live/diffPatch?startTimecode=20260602_044843" target="_blank" rel="noopener">statsapi.mlb.com diffPatch</a></td>
+            </tr>
+            <tr>
+              <td>Historical UTC timecodes (<code>/timestamps</code> + <code>?timecode=</code>)</td>
+              <td><span class="chip chip-up">Client helper</span></td>
+              <td>Lists every official <code>YYYYMMDD_HHMMSS</code> UTC snapshot published during a game so an operator can manually replay or audit the exact pre-change play payload via <code>?timecode=</code>.</td>
+              <td><a href="https://statsapi.mlb.com/api/v1.1/game/823088/feed/live/timestamps" target="_blank" rel="noopener">statsapi.mlb.com timestamps</a> · <a href="https://statsapi.mlb.com/api/v1.1/game/823088/feed/live?timecode=20260910_224035" target="_blank" rel="noopener">?timecode= snapshot</a></td>
+            </tr>
+            <tr>
+              <td>Isolated local server + SSE (<code>server.mjs</code> <code>/api/scoring-log</code>)</td>
+              <td><span class="chip chip-up">Optional self-host</span></td>
+              <td>When running <code>node server.mjs</code>, saves scoring rows atomically to <code>data/scoring-log-&lt;date&gt;.json</code> and pushes updates over <code>/api/scoring-log/stream</code> (SSE). Fails open cleanly on static GitHub Pages.</td>
+              <td><a href="docs/scoring-changes.md">docs/scoring-changes.md</a></td>
+            </tr>
+            <tr>
+              <td>Post-game / next-day official MLB log</td>
+              <td><span class="chip">Manual reference</span></td>
+              <td>Changes ruled hours or days after the 30-minute Final grace window appear on MLB's official Scoring Changes page. No documented public JSON API exists for this table.</td>
+              <td><a href="https://www.mlb.com/official-information/scoring-changes" target="_blank" rel="noopener">mlb.com scoring changes</a></td>
+            </tr>
+            <tr>
+              <td>Gameday push WebSocket doorbell</td>
+              <td><span class="chip chip-down">Unverified — flagged</span></td>
+              <td>Community notes reference <code>wss://ws.statsapi.mlb.com/api/v1/game/push/subscribe/gameday/{gamePk}</code>; undocumented and untestable in this sandbox. Not wired into production polling; see <a href="flagged.html">Flagged for Review</a> §17.</td>
+              <td><a href="flagged.html#verification-04a928f1">Flagged §17</a></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <div id="status-line" class="status-line"></div>
+  </main>
+
+  <footer class="site-footer">
+    <p>
+      Unofficial fan project. Live data via the public MLB StatsAPI
+      (<a href="https://statsapi.mlb.com" target="_blank" rel="noopener">statsapi.mlb.com</a>).
+      Official post-game scoring changes are published at
+      <a href="https://www.mlb.com/official-information/scoring-changes" target="_blank" rel="noopener">mlb.com/official-information/scoring-changes</a>.
+      Not affiliated with MLB or MLB Advanced Media.
+      · <a href="index.html">Scoreboard</a>
+      · <a href="reviews.html">Replay Feed</a>
+      · <a href="flagged.html">Flagged for Review</a>
+    </p>
+  </footer>
+
+  <script src="assets/js/api.js"></script>
+  <script src="assets/js/ui.js"></script>
+  <script src="assets/js/reviews.js"></script>
+  <script src="assets/js/scoring-log.js"></script>
+  <script src="assets/js/scoring-page.js"></script>
+</body>
+</html>

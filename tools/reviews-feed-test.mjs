@@ -173,4 +173,75 @@ check('a later poll of the same event never moves it (stable across updates)', (
   assert.equal(updated.entries[1].outcome, 'Overturned', 'the update still lands');
 });
 
+check('FeedLog.mergeRow lets resolved beat stale inProgress, anchors earliest time, and keeps beforeState', () => {
+  const live = {
+    id: '823088:66:play:MC',
+    gamePk: 823088,
+    atBatIndex: 66,
+    category: 'challenge',
+    inProgress: true,
+    outcome: 'Under Review',
+    description: 'Call on field: runner safe at second.',
+    scoreBeforeObserved: true,
+    beforeState: { description: 'Call on field: runner safe at second.', score: { away: 3, home: 4 }, outs: 2, timestamp: '2026-09-10T22:40:25Z' },
+    eventTimestamp: '2026-09-10T22:40:35.578Z',
+    timestamp: '2026-09-10T22:40:35.578Z',
+  };
+  const resolved = {
+    id: '823088:66:play:MC',
+    gamePk: 823088,
+    atBatIndex: 66,
+    category: 'challenge',
+    inProgress: false,
+    outcome: 'Call Stands / Confirmed',
+    description: 'Rangers challenged (force play), call on the field was upheld.',
+    scoreBeforeObserved: false,
+    afterState: { description: 'Rangers challenged (force play), call on the field was upheld.', score: { away: 3, home: 4 }, outs: 3, timestamp: '2026-09-10T22:40:35Z' },
+    eventTimestamp: '2026-09-10T22:40:35.500Z',
+    timestamp: '2026-09-10T22:40:35.500Z',
+  };
+  const merged = FeedLog.mergeRow(live, resolved);
+  assert.equal(merged.inProgress, false, 'resolved review must supersede stale inProgress even with earlier ms');
+  assert.equal(merged.scoreBeforeObserved, true, 'live observation flag must stay sticky');
+  assert.equal(merged.beforeState.description, 'Call on field: runner safe at second.');
+  assert.equal(merged.eventTimestamp, '2026-09-10T22:40:35.500Z', 'earliest eventTimestamp stays anchored');
+  assert.ok(Array.isArray(merged.history) && merged.history.length >= 2, 'state transition history preserved');
+});
+
+check('FeedLog.mergeLogs overlays incoming snapshots on top of base snapshots', () => {
+  const base = { v: 1, date: '2026-09-10', entries: [], snapshots: { '823088': { plays: { '1': { eventType: 'single' } } } } };
+  const incoming = { v: 1, date: '2026-09-10', entries: [], snapshots: { '823088': { plays: { '1': { eventType: 'field_error' }, '2': { eventType: 'walk' } } } } };
+  const merged = FeedLog.mergeLogs(base, incoming);
+  assert.equal(merged.snapshots['823088'].plays['1'].eventType, 'field_error');
+  assert.equal(merged.snapshots['823088'].plays['2'].eventType, 'walk');
+});
+
+async function checkAsync(name, fn) {
+  try {
+    await fn();
+    passed += 1;
+    console.log('ok   ' + name);
+  } catch (err) {
+    console.error('FAIL ' + name + '\n     ' + err.message);
+    process.exitCode = 1;
+  }
+}
+
+await checkAsync('FeedLog.probeServer fetches subsequent dates when server is available (no cached boolean)', async () => {
+  const seen = [];
+  const subCtx = createSandbox({
+    fetch: async (url) => {
+      seen.push(String(url));
+      const d = new URL(url, 'http://localhost').searchParams.get('date');
+      return { ok: true, status: 200, json: async () => ({ v: 1, date: d, entries: [] }) };
+    },
+  });
+  loadScripts(subCtx, ['assets/js/feed-log.js']);
+  const first = await subCtx.FeedLog.probeServer('2026-09-09');
+  const second = await subCtx.FeedLog.probeServer('2026-09-10');
+  assert.equal(first.date, '2026-09-09');
+  assert.equal(second.date, '2026-09-10', 'second date must return remote JSON, not boolean true');
+  assert.equal(seen.length, 2);
+});
+
 console.log('\nreviews-feed-test: ' + passed + ' checks passed');

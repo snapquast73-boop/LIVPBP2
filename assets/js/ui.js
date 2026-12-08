@@ -74,10 +74,44 @@
     });
   }
 
+  /** Time-of-day only, to the second (for dense PBP rows). */
+  function formatTimeWithSeconds(isoStr) {
+    if (!isoStr) return '';
+    var d = new Date(isoStr);
+    if (Number.isNaN(d.getTime())) return '';
+    return d.toLocaleTimeString(undefined, {
+      hour: 'numeric', minute: '2-digit', second: '2-digit',
+    });
+  }
+
+  /** Unambiguous UTC ISO timestamp trimmed to whole seconds (for tooltips/CSV). */
+  function formatUtcIsoSeconds(isoStr) {
+    if (!isoStr) return '';
+    var d = new Date(isoStr);
+    if (Number.isNaN(d.getTime())) return '';
+    return d.toISOString().replace(/\.\d{3}Z$/, 'Z');
+  }
+
+  /** Parse MLB StatsAPI UTC timecode ("YYYYMMDD_HHMMSS") into ISO-8601 UTC. */
+  function parseTimecode(tc) {
+    var m = /^(\d{4})(\d{2})(\d{2})_(\d{2})(\d{2})(\d{2})$/.exec(String(tc || '').trim());
+    if (!m) return '';
+    var iso = m[1] + '-' + m[2] + '-' + m[3] + 'T' + m[4] + ':' + m[5] + ':' + m[6] + 'Z';
+    return Number.isNaN(Date.parse(iso)) ? '' : iso;
+  }
+
+  /** Parse an ISO timestamp into epoch ms, or NaN if invalid/blank. */
+  function timestampMs(isoStr) {
+    if (!isoStr) return NaN;
+    return Date.parse(String(isoStr));
+  }
+
   /** Official feed URL for a game — the per-row source link. */
-  function feedUrl(gamePk) {
+  function feedUrl(gamePk, timecode) {
     if (gamePk === undefined || gamePk === null || gamePk === '') return '';
-    return 'https://statsapi.mlb.com/api/v1.1/game/' + encodeURIComponent(gamePk) + '/feed/live';
+    var base = 'https://statsapi.mlb.com/api/v1.1/game/' + encodeURIComponent(gamePk) + '/feed/live';
+    if (timecode) return base + '?timecode=' + encodeURIComponent(timecode);
+    return base;
   }
 
   /* ------------------------------------------------------------------ images */
@@ -219,6 +253,10 @@
     formatTime: formatTime,
     formatDateTime: formatDateTime,
     formatTimestamp: formatTimestamp,
+    formatTimeWithSeconds: formatTimeWithSeconds,
+    formatUtcIsoSeconds: formatUtcIsoSeconds,
+    parseTimecode: parseTimecode,
+    timestampMs: timestampMs,
     feedUrl: feedUrl,
     teamLogoUrl: teamLogoUrl,
     teamLogoFallbackUrl: teamLogoFallbackUrl,
