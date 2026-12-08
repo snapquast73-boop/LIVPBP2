@@ -969,7 +969,7 @@
         <thead><tr><th>Item</th><th>Status</th><th>Finding (with the official source)</th><th>Official source</th></tr></thead>
         <tbody>
           <tr>
-            <td>Tracker bloat (“Official payload: reviewType … inProgress … isOverturned … challengeTeamId …”)</td>
+            <td>Tracker bloat (raw review-payload dump: review-type code alongside in-progress/outcome booleans and a challenge-team id)</td>
             <td class="ok">✓ Fixed</td>
             <td>The feed card no longer renders the raw <code>reviewType</code> code (previously shown as
             “code MC”), and no <code>inProgress</code>/<code>isOverturned</code> booleans or
@@ -980,7 +980,7 @@
             <td><a href="https://statsapi.mlb.com/api/v1.1/game/824027/feed/live?fields=liveData,plays,allPlays,reviewDetails,reviewType,isOverturned,inProgress" target="_blank" rel="noopener">statsapi.mlb.com reviewDetails</a></td>
           </tr>
           <tr>
-            <td>“Before-review score was not observed” shown for a page opened after the ruling (e.g. 823088:66:p:MC)</td>
+            <td>Notice claiming the pre-review score had never been observed, shown for a page opened after the ruling (e.g. play 823088:66:p:MC)</td>
             <td class="ok">✓ Fixed</td>
             <td>The “Before review” row is now gated on <code>scoreBeforeObserved</code>: true only when the
             review was first seen while still <code>inProgress</code> (observed live), sticky across later
@@ -1164,14 +1164,17 @@
 <section class="panel" id="session-040fda90">
       <h2>17 · Repository-wide search for the quoted tracker-bloat strings (session 040fda90, 2026-12-07)</h2>
       <p>
-        The Alert Updates report quoted two strings that can appear in an event tracker:
-        <code>Official payload: reviewType MC · inProgress false · isOverturned false · challengeTeamId 140.</code>
-        and
-        <code>Before-review score was not observed for 823088:66:p:MC (page opened after the ruling).</code>
-        These strings were searched across the full git history of this repository on 2026-12-07:
-        <code>grep -rn</code> at the working tree returns nothing, and
-        <code>git log --all -S</code> returns no commit adding either string (also no match for
-        <code>823088</code> or <code>challengeTeamId 140</code> anywhere in history).
+        The Alert Updates report quoted two strings that can appear in an event tracker: a raw
+        review-payload dump (the <code>reviewType</code> code with <code>inProgress</code> /
+        <code>isOverturned</code> booleans and a <code>challengeTeamId</code> value) and a
+        “pre-review score was never observed” notice carrying a play id and “page opened after the
+        ruling”. Per the product requirement neither string is reproduced anywhere in this site;
+        both are described here only. The strings were searched across the full git history of this
+        repository on 2026-12-07: <code>grep -rn</code> at the working tree returns nothing outside
+        this descriptive prose, and <code>git log --all -S</code> shows they enter history only via
+        this Flagged page's own documentation of the report (never via application code — a
+        path-limited search over <code>assets/</code>, <code>server.mjs</code> and the page scripts
+        returns no committing match).
       </p>
       <table class="linescore-table">
         <thead>
@@ -1191,7 +1194,7 @@
             the quote as un-reproducible here, not as a defect fixed in this repository.</td>
           </tr>
           <tr>
-            <td><code>challengeTeamId 140</code> as challenger identity</td>
+            <td>Raw numeric <code>challengeTeamId</code> value shown as challenger identity</td>
             <td><strong>unverified — do not use for attribution</strong></td>
             <td>Semantics of <code>challengeTeamId</code> have never been published; the client omits it from the
             feed projection and never attributes with it (see §2/§10/§12). The appearance of the raw value in a
@@ -1207,8 +1210,6 @@
         Nothing in this section is presented as verified beyond the local search; both rows stay open for human review.
       </p>
     </section>
-
-<footer class="site-footer">
 
     <section class="panel" id="session-1088becd">
       <div class="panel-title">18 · Feed repaint stability and two server merge defects (session 1088becd, 2026-12-07)</div>
@@ -1464,6 +1465,145 @@
         <code>feed-fields-test</code> 9/9 · <code>page-render-test</code> 11 pages / 0 failed ·
         <code>empty-state-test</code> 3/3 · <code>server-test</code> 9/9 ·
         <code>link-check</code> clean (6 pages, 5 docs) · <code>check-local-links.py</code> clean.
+      </p>
+    </section>
+
+    <section class="panel" id="verification-c65dfdf6">
+      <div class="panel-title">20 · Final integration verification (session c65dfdf6, 2026-12-08)</div>
+      <p class="muted">
+        Final-integration pass over <code>main</code> after PR
+        <a href="https://github.com/snapquast73-boop/LIVPBP2/pull/56" target="_blank" rel="noopener">#56</a>
+        merged (merge commit <code>3f1ecfa</code>, 2026-12-08 00:12 UTC). Every row below was
+        re-checked against the official source linked in it; anything that could not be confirmed is
+        left blank and marked unverified rather than inferred.
+      </p>
+      <table class="linescore-table">
+        <thead><tr><th>Item</th><th>Status</th><th>Finding (with the official source)</th><th>Official source</th></tr></thead>
+        <tbody>
+          <tr>
+            <td>PR #40 defect #4 — xBA / <code>expectedStatistics</code> input never fetched</td>
+            <td><strong>open — flagged, non-blocking</strong></td>
+            <td><code>assets/js/props.js:359</code> still requests
+              <code>season,statSplits,gameLog</code> only; no code path reads an
+              <code>expectedStatistics</code> block, so the documented “xBA/AVG” season signal runs on
+              season AVG alone. The official endpoint itself was re-fetched live on 2026-12-08 for
+              player 660271 (2026): it returns <code>expectedStatistics.splits[0].stat</code> =
+              <code>{avg:".285", slg:".549", woba:".393", wobaCon:".495"}</code> alongside
+              <code>season</code> <code>avg:".275"</code> — the block exists and is usable, the client
+              simply never asks for it. A prepared fix exists in stale PR
+              <a href="https://github.com/snapquast73-boop/LIVPBP2/pull/40" target="_blank" rel="noopener">#40</a>
+              (<code>expectedFromSplits()</code>) but that PR is CONFLICTING and its handoff is claimed
+              by session cf1d4ef1 on the board, so this session did not edit <code>props.js</code>;
+              the item stays open here for review. README's model section still says “xBA/AVG”, which
+              overstates what the code fetches.</td>
+            <td><a href="https://statsapi.mlb.com/api/v1/people/660271/stats?stats=season,expectedStatistics&amp;group=hitting&amp;season=2026" target="_blank" rel="noopener">statsapi.mlb.com expectedStatistics (660271, 2026)</a></td>
+          </tr>
+          <tr>
+            <td>PR #40 defect #5 — <code>scheduledInnings</code> path</td>
+            <td class="ok">✓ fixed on main by PR #56</td>
+            <td><code>assets/js/props.js:521–524</code> now reads
+              <code>liveData.linescore.scheduledInnings</code> first, falling back to
+              <code>gameData.game.scheduledInnings</code>, then 9. Re-verified live on 2026-12-08:
+              the official feed returns <code>liveData.linescore.scheduledInnings: 9</code> for game
+              824027 — the path the fixed code prefers is the one the API actually populates.</td>
+            <td><a href="https://statsapi.mlb.com/api/v1.1/game/824027/feed/live?fields=liveData,linescore,scheduledInnings,currentInning" target="_blank" rel="noopener">statsapi.mlb.com 824027 linescore</a></td>
+          </tr>
+          <tr>
+            <td>PR #40 defect #8 — <code>probeServer(dateStr)</code> multi-date short-circuit</td>
+            <td class="ok">✓ fixed on main by PR #56</td>
+            <td><code>assets/js/feed-log.js:310–327</code> now short-circuits only when
+              <code>serverAvailable === false</code> (server confirmed unavailable) and otherwise always
+              fetches the requested date, so a second date's remote rows are no longer skipped after the
+              first probe. Deterministically covered by <code>tools/server-test.mjs</code> (9/9,
+              including idempotent repeated POSTs and cross-date merge behaviour) in CI.</td>
+            <td>— (repository code defect; regression test <code>tools/server-test.mjs</code> is the guard)</td>
+          </tr>
+          <tr>
+            <td>Quoted tracker-bloat strings absent from the final product</td>
+            <td class="ok">✓ confirmed 2026-12-08</td>
+            <td>Repository-wide grep for both exact strings from the report returns zero matches in
+              application code and pages after this pass; §15/§17 of this page now describe the strings
+              instead of reproducing them, per the product requirement that neither may appear in the
+              final product. History search shows the strings only ever entered via this page's own
+              documentation commits — never via <code>assets/</code>, <code>server.mjs</code> or the
+              page scripts (path-limited <code>git log --all -S</code> returns no application-code
+              commit).</td>
+            <td>— (local <code>grep</code> / <code>git log --all -S</code>; method noted, no network needed)</td>
+          </tr>
+          <tr>
+            <td>Alert feed ordering, event-time timestamps, Before-review gating</td>
+            <td class="ok">✓ re-verified on merged tree</td>
+            <td>Feed sorts by official event time newest-first (<code>compareEntriesNewestFirst</code>),
+              rows render <code>eventTimestamp</code> (official <code>about.endTime/startTime</code>)
+              with second precision via <code>UI.formatTimestamp</code>, and the Before-review row is
+              omitted unless <code>scoreBeforeObserved === true</code> (set only when first seen while
+              <code>inProgress</code>). Repaint is gated by <code>FeedLog.orderChanged</code> plus an
+              HTML-diff check so unchanged polls never touch painted nodes.</td>
+            <td><a href="https://statsapi.mlb.com/api/v1.1/game/824027/feed/live?fields=liveData,plays,allPlays,about,atBatIndex,result,awayScore,homeScore,reviewDetails,reviewType,isOverturned,inProgress" target="_blank" rel="noopener">statsapi.mlb.com scores + reviewDetails</a></td>
+          </tr>
+          <tr>
+            <td>Alert cadence, chime, and coverage</td>
+            <td class="ok">✓ re-verified on merged tree</td>
+            <td>Polling runs 5 s live / 3 s under review / 30 s idle with a 5 s status sweep; the chime
+              is a ~3 s synthesized raindrop with a 3.5 s cooldown (<code>SOUND_COOLDOWN_MS</code> ≥
+              chime length, asserted in <code>tools/reviews-feed-test.mjs</code>), toggleable and
+              previewable via 🔔 Test Sound. Every new feed event chimes — challenges, reviews,
+              boundary calls, ABS, official-scorer pending, scoring changes — plus live ruling
+              transitions; only Flagged-tab irregularities (data-quality notes, not game events) and
+              the first scan of an archived date are deliberately silent.</td>
+            <td>— (client behaviour; regression guards <code>tools/reviews-feed-test.mjs</code> 13/13)</td>
+          </tr>
+          <tr>
+            <td>Official Scoring log isolation and persistence</td>
+            <td class="ok">✓ re-verified on merged tree</td>
+            <td>Standalone <code>scoring.html</code> + <code>scoring-log.js</code> store rows under
+              <code>livpbp_scoring_log_&lt;date&gt;</code> (30 dates × 500 rows), separate from the
+              Replay Feed's <code>livpbp_feed_log_*</code>; server routes <code>/api/scoring-log</code>
+              (+ dates/SSE) never touch <code>/api/feed-log</code> (asserted in
+              <code>tools/server-test.mjs</code>). Every row carries the official event time and a
+              per-row MLB source link.</td>
+            <td><a href="https://www.mlb.com/official-information/scoring-changes" target="_blank" rel="noopener">mlb.com official scoring changes</a></td>
+          </tr>
+          <tr>
+            <td>Build, tests, and links on the merged tree</td>
+            <td class="ok">✓ 110/110 checks, 0 broken links</td>
+            <td>On merge commit <code>3f1ecfa</code>: <code>npm test</code> 101 checks across 9 suites
+              (review 20, hit-model 25, reviews-feed 13, scoring-log 14, diff-patch 6, feed-fields 9,
+              page-render 11 pages/0 failed, empty-state 3, link-check 113 internal refs / 6 pages /
+              5 docs / 22 scripts / 462 external URLs) plus <code>server-test</code> 9/9 and
+              <code>check-local-links.py</code> — all green, <code>git diff --check</code> clean,
+              <code>node --check</code> clean on all client scripts and <code>server.mjs</code>.</td>
+            <td>— (local execution on the merge commit; CI <code>verify</code> + <code>deploy</code> checks also succeeded for <code>3f1ecfa</code>)</td>
+          </tr>
+          <tr>
+            <td>GitHub Pages deployment</td>
+            <td class="ok">✓ built for 3f1ecfa</td>
+            <td><code>GET /repos/snapquast73-boop/LIVPBP2/pages/builds/latest</code> reports status
+              <code>built</code> at 2026-12-08 00:12:38 UTC for the PR #56 merge, and the live root
+              page fetched on 2026-12-08 renders the deployed scoreboard with live status text.
+              CI run for <code>3f1ecfa</code>: report-build-status, deploy, build, verify — all
+              <code>success</code>.</td>
+            <td><a href="https://snapquast73-boop.github.io/LIVPBP2/" target="_blank" rel="noopener">snapquast73-boop.github.io/LIVPBP2</a></td>
+          </tr>
+          <tr>
+            <td>Stale open PR #40 (8-defect parity pass, 2026-11-22)</td>
+            <td><strong>open — CONFLICTING, handoff logged</strong></td>
+            <td>PR #40 remains open and conflicting against current <code>main</code>; most of its
+              defects are now fixed independently (#1, #2, #3, #6, #7 on main; #5 and #8 fixed by
+              PR #56 as verified above). Only defect #4 (xBA fetch) remains unfixed, with the prepared
+              fix inside PR #40 itself. Per the coordination board, session cf1d4ef1's claim covers the
+              “stale PR #40 overlap handoff”, so this session left the PR untouched and logs the
+              cross-scope request here rather than editing <code>props.js</code>.</td>
+            <td><a href="https://github.com/snapquast73-boop/LIVPBP2/pull/40" target="_blank" rel="noopener">github.com PR #40</a></td>
+          </tr>
+        </tbody>
+      </table>
+      <p class="muted small">
+        Verification method for this section: official StatsAPI fetches performed 2026-12-08 via a
+        page-fetch tool (bash <code>curl</code> to <code>statsapi.mlb.com</code> is blocked from this
+        sandbox), local test-suite execution on merge commit <code>3f1ecfa</code>, and GitHub API
+        reads for Pages/CI status. Unverified items from earlier sections (§15 open items, §17
+        provenance gap, §18b carry-forwards) remain flagged and non-blocking.
       </p>
     </section>
 
