@@ -1313,11 +1313,166 @@
       </ul>
     </section>
 
+    <section class="panel" id="verification-04a928f1">
+      <div class="panel-title">19 · Line-by-line API audit, diffPatch latency, before/after state capture &amp; standalone Scoring Log (session 04a928f1, 2026-12-07)</div>
+      <p class="muted">
+        Builds strictly on top of merged PRs
+        <a href="https://github.com/snapquast73-boop/LIVPBP2/pull/47" target="_blank" rel="noopener">#47</a>&ndash;<a href="https://github.com/snapquast73-boop/LIVPBP2/pull/55" target="_blank" rel="noopener">#55</a>
+        (preserving §17, §18, <code>FeedLog.orderChanged</code>, and PR #52's <code>server.mjs</code> <code>id</code> +
+        <code>observedAt</code> merge fixes without reverting or duplicating any merged work). Also resolves all three
+        §18b follow-ups: live-verified game <code>823088</code> AB 66 pitch-event timestamps, added the
+        <code>🔔 Test Sound</code> button on <code>reviews.html</code>, and combined <code>FeedLog.orderChanged</code>
+        with HTML-diff checking so unchanged polls never touch the DOM while updated outcomes repaint immediately.
+      </p>
+      <div class="scroll-x">
+        <table>
+          <thead>
+            <tr><th>Item</th><th>Status</th><th>Finding (verified 2026-12-07 UTC)</th><th>Official source</th></tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Multi-team player <code>fields=</code> omitted <code>team,id</code> (<code>assets/js/api.js</code>)</td>
+              <td class="ok">✓ Fixed</td>
+              <td>Live fetch of Antonio Senzatela (ID <code>622608</code>, COL <code>115</code> / MIL <code>158</code>)
+              confirmed <code>statSplits</code> returns club rows first (<code>vl</code>: MIL <code>10/31</code>,
+              COL <code>23/100</code>, MLB total <code>33/131</code> without <code>team</code>). Omitting
+              <code>team,id</code> from <code>getPlayerStats</code> stripped <code>split.team.id</code> so
+              <code>totalSplit()</code> selected the partial MIL row instead of MLB total. Added <code>team,id</code>
+              and removed duplicate <code>avg</code>.</td>
+              <td><a href="https://statsapi.mlb.com/api/v1/people/622608/stats?stats=season,statSplits,gameLog&amp;group=pitching&amp;sitCodes=vl,vr&amp;season=2026&amp;fields=stats,type,displayName,group,splits,season,team,id,stat,split,code,description,avg,atBats,hits" target="_blank" rel="noopener">statsapi.mlb.com 622608 stats</a></td>
+            </tr>
+            <tr>
+              <td>Missing <code>gameData.gameDate</code> &amp; <code>gameData.game.scheduledInnings</code> on live v1.1 feed (<code>props.js</code>, <code>reviews.js</code>)</td>
+              <td class="ok">✓ Fixed</td>
+              <td>Live <code>v1.1/feed/live</code> carries <code>gameData.datetime.dateTime</code> /
+              <code>officialDate</code> (not <code>gameData.gameDate</code>) and
+              <code>liveData.linescore.scheduledInnings</code> (not <code>gameData.game.scheduledInnings</code>).
+              Updated <code>props.js</code> and <code>reviews.js</code> (plus <code>FEED_FIELDS</code>) to read the
+              live paths with fallback for older synthetic fixtures.</td>
+              <td><a href="https://statsapi.mlb.com/api/v1.1/game/824027/feed/live?fields=metaData,timeStamp,wait,gameData,datetime,dateTime,officialDate,game,scheduledInnings,liveData,linescore" target="_blank" rel="noopener">statsapi.mlb.com 824027 datetime &amp; linescore</a></td>
+            </tr>
+            <tr>
+              <td>Incremental RFC 6902 delta feed (<code>/feed/live/diffPatch</code>) &amp; UTC timecode replay</td>
+              <td class="ok">✓ Implemented</td>
+              <td>Verified <code>diffPatch?startTimecode=</code> (without <code>endTimecode</code>) on game
+              <code>824027</code> (<code>add</code>/<code>replace</code>/<code>remove</code>/<code>copy</code>) and
+              empty diff <code>[{"diff":[]}]</code> on game <code>823088</code> (<code>224035</code> &rarr;
+              <code>224105</code>). Added atomic deep-clone <code>MLBAPI.applyDiffPatch</code>,
+              <code>getGameDiffPatch</code>, <code>getGameTimestamps</code>, and <code>getGameLiveAtTimecode</code>.
+              Wired into <code>game.js</code> (1.5&nbsp;s active review / 3&nbsp;s live, full refresh every 30 patches,
+              automatic fallback to full <code>feed/live</code>).</td>
+              <td><a href="https://statsapi.mlb.com/api/v1.1/game/824027/feed/live/diffPatch?startTimecode=20260602_044843" target="_blank" rel="noopener">statsapi.mlb.com 824027 diffPatch</a> · <a href="https://statsapi.mlb.com/api/v1.1/game/823088/feed/live/timestamps" target="_blank" rel="noopener">823088 timestamps</a></td>
+            </tr>
+            <tr>
+              <td>Game <code>823088</code> AB 66 <code>MC</code> example verification (TEX @ SEA, 2026-09-10)</td>
+              <td class="ok">✓ Verified</td>
+              <td>Checked official snapshots before (<code>20260910_224025</code>: 2 outs, no <code>reviewDetails</code>)
+              and at resolution (<code>20260910_224035</code>: <code>force_out</code>, score 3&ndash;4, 3 outs,
+              <code>reviewType: "MC"</code>, <code>isOverturned: false</code>, <code>inProgress: false</code>).
+              Confirms pitch 5 ran <code>22:40:25.502Z</code>&ndash;<code>22:40:35.578Z</code> (closes §18b live-fetch
+              gap for <code>823088</code>) and diagnostic bloat stays absent.</td>
+              <td><a href="https://statsapi.mlb.com/api/v1.1/game/823088/feed/live?timecode=20260910_224025" target="_blank" rel="noopener">823088 @ 224025</a> · <a href="https://statsapi.mlb.com/api/v1.1/game/823088/feed/live?timecode=20260910_224035" target="_blank" rel="noopener">823088 @ 224035</a></td>
+            </tr>
+            <tr>
+              <td>False-positive live scoring changes on ordinary PA completion (<code>diffSnapshots</code>)</td>
+              <td class="ok">✓ Fixed</td>
+              <td>Previously, an in-progress plate appearance transitioning from <code>eventType: ""</code> to its first
+              ruling (e.g. <code>"single"</code>) fired <code>before.eventType !== after.eventType</code> on every live
+              at-bat. Now skipped unless the play already held a classification or <code>os_ruling_pending_*</code>.
+              Pending &rarr; final transitions set <code>wasPendingRuling: true</code> with exact Before &amp; After
+              official wording and never stamp retrieval <code>new Date()</code> as event time.</td>
+              <td><a href="https://statsapi.mlb.com/api/v1/eventTypes?fields=eventTypes,code,description,plateAppearance,baseRunningEvent" target="_blank" rel="noopener">statsapi.mlb.com eventTypes</a></td>
+            </tr>
+            <tr>
+              <td>Pending rulings on <code>play.result.eventType</code>, event-level pending times, &amp; official <code>OUT_EVENTS</code></td>
+              <td class="ok">✓ Fixed</td>
+              <td><code>os_ruling_pending_primary</code> declares <code>plateAppearance: true</code> in
+              <code>/api/v1/eventTypes</code>; <code>extractPendingRulings</code> now checks both
+              <code>playEvents[].details.eventType</code> (preferring <code>ev.endTime || ev.startTime</code>) and
+              <code>play.result.eventType</code>. Updated <code>OUT_EVENTS</code> to verified codes
+              (<code>force_out</code>, <code>grounded_into_double_play</code>, etc.). Added deterministic IDs to
+              <code>diffCounters</code> so counter-backwards irregularities are no longer dropped.</td>
+              <td><a href="https://statsapi.mlb.com/api/v1/eventTypes?fields=eventTypes,code,description,plateAppearance,baseRunningEvent" target="_blank" rel="noopener">statsapi.mlb.com eventTypes</a></td>
+            </tr>
+            <tr>
+              <td><code>FeedLog.probeServer</code> multi-date cache bug, snapshot merge order, &amp; live <code>beforeState</code> preservation</td>
+              <td class="ok">✓ Fixed</td>
+              <td><code>probeServer(dateStr)</code> previously returned cached boolean <code>true</code> on subsequent
+              dates instead of fetching JSON. Fixed inverted <code>mergeLogs</code> snapshot merge order, upgraded
+              <code>mergeRow</code> &amp; <code>server.mjs</code> to combine resolved <code>inProgress: false</code>
+              precedence with PR #52's <code>observedAt</code> + <code>id</code> preservation, immutable live-captured
+              <code>beforeState</code>, and multi-step <code>history[]</code>. Swapped <code>game.js</code>
+              <code>stateSignature</code> to run after <code>updateReviewState</code>.</td>
+              <td><a href="https://statsapi.mlb.com/api/v1.1/game/824027/feed/live?fields=liveData,plays,allPlays,about,atBatIndex,result,description,reviewDetails,reviewType,isOverturned,inProgress" target="_blank" rel="noopener">statsapi.mlb.com reviewDetails</a></td>
+            </tr>
+            <tr>
+              <td>30-minute Final grace window (resolves §15 text-vs-code flag)</td>
+              <td class="ok">✓ Fixed</td>
+              <td>Implemented <code>FINAL_GRACE_MS = 30 min</code> / <code>FINAL_RESCAN_MS = 30 s</code> in
+              <code>reviews-feed.js</code> so automatic live ticks skip settled Finals while initial load, date switch,
+              and manual Refresh still scan all non-Preview games.</td>
+              <td><a href="https://statsapi.mlb.com/api/v1.1/game/824027/feed/live?fields=gameData,status,abstractGameState,detailedState" target="_blank" rel="noopener">statsapi.mlb.com game status</a></td>
+            </tr>
+            <tr>
+              <td>Alert sound reliability, <code>Test Sound</code> button, hidden-tab alerting &amp; content-aware repaint gate</td>
+              <td class="ok">✓ Fixed</td>
+              <td>Keeps PR #48's ~3&nbsp;s raindrop chime and PR #49's 3.5&nbsp;s cooldown; adds
+              <code>🔔 Test Sound</code> (<code>#sound-test-btn</code>), chimes on live
+              <code>inProgress: true &rarr; false</code> ruling transitions as well as fresh events, suppresses chime
+              bursts for already-resolved historical rows on first load, keeps background polling active while hidden
+              when Sound or Run Alerts are ON, and guards DOM repaints with
+              <code>!FeedLog.orderChanged(...) &amp;&amp; nextHtml === lastFeedHtml</code> (zero repaint when unchanged,
+              immediate repaint when a row's outcome updates).</td>
+              <td><a href="https://statsapi.mlb.com/api/v1/gameStatus" target="_blank" rel="noopener">statsapi.mlb.com gameStatus</a></td>
+            </tr>
+            <tr>
+              <td>Standalone <code>scoring.html</code>, clear-log boomerang fix, CSV/JSON import-export, &amp; isolated <code>/api/scoring-log</code></td>
+              <td class="ok">✓ Implemented</td>
+              <td>Added standalone <a href="scoring.html"><code>scoring.html</code></a> category subpage with cross-tab
+              <code>storage</code> sync, independent optional Live Monitor, saved-dates archive, RFC 4180 CSV export,
+              strict JSON import, and isolated <code>server.mjs</code> routes (<code>/api/scoring-log</code>,
+              <code>/api/scoring-log/dates</code>, <code>/api/scoring-log/stream</code> writing
+              <code>data/scoring-log-&lt;date&gt;.json</code>). Fixed clear-log boomerang via per-date
+              <code>clearedIds</code>. Added Card/Table view toggle and <code>⏳ Scorer Pending</code> tab on
+              <code>reviews.html</code>.</td>
+              <td><a href="https://www.mlb.com/official-information/scoring-changes" target="_blank" rel="noopener">mlb.com scoring changes</a></td>
+            </tr>
+            <tr>
+              <td>Undocumented Gameday push WebSocket doorbell (<code>wss://ws.statsapi.mlb.com/…</code>)</td>
+              <td class="unverified">Unverified — flagged</td>
+              <td>Community discussions mention <code>wss://ws.statsapi.mlb.com/api/v1/game/push/subscribe/gameday/{gamePk}</code>
+              as a timestamp-notification doorbell. Not documented by MLB, not testable from this sandbox environment,
+              and <strong>not</strong> wired into client polling. Left unverified and blank on metrics.</td>
+              <td><a href="https://statsapi.mlb.com/api/v1.1/game/824027/feed/live?fields=metaData,wait,timeStamp" target="_blank" rel="noopener">statsapi.mlb.com metaData (REST)</a></td>
+            </tr>
+            <tr>
+              <td>Post-game / next-day official MLB Scoring Changes JSON API</td>
+              <td class="warn">⚑ Flagged (no public API)</td>
+              <td>MLB publishes post-game / Elias rulings at <code>mlb.com/official-information/scoring-changes</code>
+              as an HTML page with no confirmed public StatsAPI JSON endpoint. Rulings made after the 30-minute Final
+              grace window require manual review at the linked official page.</td>
+              <td><a href="https://www.mlb.com/official-information/scoring-changes" target="_blank" rel="noopener">mlb.com official scoring changes</a></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="muted small">
+        Checks on this rebased tree (<strong>110 checks passed, 0 failed</strong>): <code>node --check</code> clean on
+        all 11 client scripts + <code>server.mjs</code>; <code>review-test</code> 20/20 ·
+        <code>hit-model-test</code> 25/25 · <code>reviews-feed-test</code> 13/13 ·
+        <code>scoring-log-test</code> 14/14 · <code>diff-patch-test</code> 6/6 (new) ·
+        <code>feed-fields-test</code> 9/9 · <code>page-render-test</code> 11 pages / 0 failed ·
+        <code>empty-state-test</code> 3/3 · <code>server-test</code> 9/9 ·
+        <code>link-check</code> clean (6 pages, 5 docs) · <code>check-local-links.py</code> clean.
+      </p>
+    </section>
+
 <footer class="site-footer">
       <p>
         Unofficial fan project. Not affiliated with MLB or MLB Advanced Media.
         · <a href="index.html">Scoreboard</a>
         · <a href="reviews.html">Replay Feed</a>
+        · <a href="scoring.html">Scoring Log</a>
         · <a href="docs/verification-report.md">Verification report</a>
         · <a href="https://github.com/snapquast73-boop/LIVPBP2/blob/main/COORDINATION.md">Coordination board</a>
       </p>

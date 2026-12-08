@@ -13,9 +13,10 @@
 > refers to are now present:
 >
 > - **Live site:** <https://snapquast73-boop.github.io/LIVPBP2/> (static GitHub Pages; `server.mjs` does not run there).
-> - **Present:** `docs/verification-report.md`, `docs/scoring-changes.md`, `docs/api-compliance.md`,
->   `docs/workflows/` (two optional templates) and nine network-free checks under `tools/` — each one runs
->   offline against the fixtures in `tools/fixtures/`.
+> - **Present:** `scoring.html` (standalone isolated Official Scoring Log subpage),
+>   `docs/verification-report.md`, `docs/scoring-changes.md`, `docs/api-compliance.md`,
+>   `docs/workflows/` (two optional templates) and ten network-free checks under `tools/` (110 passing checks) —
+>   each one runs offline against the fixtures in `tools/fixtures/`.
 > - **Implemented:** the two-sided hit forecast (`assets/js/props.js`), review/ABS/challenge tracking,
 >   scoring-change detection by diffing consecutive polls, and browser-local replay-log persistence
 >   (`assets/js/feed-log.js`) with an optional `server.mjs` bridge.
@@ -456,16 +457,21 @@ references; it is a validation check, not a deployment workflow.
   open question of public deployment. There is no published rate limit for the
   StatsAPI and no written authorization either way.
 - Be a good citizen: the app needs **no API key** (the StatsAPI is keyless and
-  open-CORS) and it self-limits — every page pauses when the tab is hidden,
-  backs off on preview/final games, and the shared client honours **HTTP 429**
-  with a quiet period (the server's own `Retry-After` when it sends one, clamped
-  to 1s–5min; otherwise 60 seconds), during which it issues no request at all, so
-  it can never hammer a host that has asked it to slow down. The Replay Feed
-  scans live games' `fields`-projected feed (no boxscore/rosters) every 20s and
-  only re-renders when a review event actually changes; on a full 15-game slate
-  that is 15 requests per scan, plus one tiny status sweep every 5s on the
-  scoreboard. The optional live push is server-side (same-origin `EventSource`)
-  and adds no requests to MLB's API.
+  open-CORS) and it self-limits — `index.html` and `game.html` pause when the
+  tab is hidden (`reviews.html` also pauses unless Sound or Desktop Run Alerts
+  are explicitly enabled), every page backs off on preview/final games (with a
+  30-minute Final grace window on `reviews.html`), `game.html` uses incremental
+  RFC 6902 `diffPatch` polling (`3s` live / `1.5s` under review), and the shared
+  client honours **HTTP 429** with a quiet period (the server's own `Retry-After`
+  when it sends one, clamped to 1s–5min; otherwise 60 seconds), during which it
+  issues no request at all. The Replay Feed scans active games' `fields`-projected
+  feed every **5s** while live (**3s** while a review is active, **30s** idle)
+  plus one tiny status sweep every **5s**, and only repaints the DOM when row
+  order or rendered content actually changes. `scoring.html`'s optional Live
+  Monitor is **off by default** (`10s` live / `30s` idle when enabled). The
+  optional local push (`server.mjs` `/api/feed-log/stream` and isolated
+  `/api/scoring-log/stream`) is same-origin `EventSource` and adds no requests
+  to MLB's API.
 - This is a **personal, non-commercial project** (no ads, no analytics, no data resale — see the
   request budget and the governing terms in [`docs/api-compliance.md`](docs/api-compliance.md)).
   It lives in a public repository and is served from GitHub Pages; that is hosting, not a service
